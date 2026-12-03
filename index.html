@@ -675,21 +675,30 @@ function renderPos(){
     <div class="row"><span>累计已实现</span><strong class="${realized>=0?'win':'loss'}">${yen(realized)}</strong></div>
     <div class="row"><span>合计（已实现+浮动）</span><strong class="${total>=0?'win':'loss'}">${yen(total)}</strong></div>`;
   document.getElementById('posChart').innerHTML=buildPayoffSvg(im.last||6500);
-  document.getElementById('posChartNote').textContent=`横轴标的（估）5000–7000；纵轴到期盈亏（¥，含剩余腿开仓权利金 + 已实现平仓盈亏，未扣手续费）。竖线=参考 IM 最新。Put 侧剩余：P5200 多、P5500 多、P5900 空、P6100 空（P5600 / P5700 已于 12-01 平仓）；Call 侧三段价差：C6000 空 / C6400 多，C6200 空 / C6600 多，以及 C6300 空 / C6700 多。下行 Put 最大实值 1300 点封顶，上行三段合计 1200 点封顶（均扣剩余开仓净收）；因短 P6100 与短 C6000 重叠 100 点，最大盈利区约在 6000–6100。`;
+  document.getElementById('posChartNote').textContent=`横轴标的（估）5000–7000；纵轴到期盈亏（¥，含剩余腿开仓权利金 + 已实现平仓盈亏，未扣手续费）。橙色竖线=参考 IM 最新。灰色虚线=合计盈亏平衡（含往期已实现）；绿色虚线=本期盈亏平衡（本期已实现+剩余腿到期盈亏，不含往期）。Put 侧剩余：P5200 多、P5500 多、P5900 空、P6100 空（P5600 / P5700 已于 12-01 平仓）；Call 侧三段价差：C6000 空 / C6400 多，C6200 空 / C6600 多，以及 C6300 空 / C6700 多。下行 Put 最大实值 1300 点封顶，上行三段合计 1200 点封顶（均扣剩余开仓净收）；因短 P6100 与短 C6000 重叠 100 点，最大盈利区约在 6000–6100。`;
+}
+function priorRealized(){
+  return realizedTotal() - realizedForMonth(posMonthCode());
+}
+function periodPayoffAt(S){
+  return payoffAt(S) - priorRealized();
 }
 function buildPayoffSvg(spot){
   const x0=5000, x1=7000, step=20;
+  const prior=priorRealized();
   const pts=[];
   for(let S=x0;S<=x1;S+=step) pts.push([S, payoffAt(S)]);
   const ys=pts.map(p=>p[1]);
-  const yMin=Math.min(...ys, -50000), yMax=Math.max(...ys, 50000);
-  const W=640, H=320, padL=54, padR=16, padT=16, padB=36;
+  const yMin=Math.min(...ys, -50000, 0, prior);
+  const yMax=Math.max(...ys, 50000, 0, prior);
+  const W=640, H=320, padL=54, padR=16, padT=20, padB=36;
   const iw=W-padL-padR, ih=H-padT-padB;
   const X=S=>padL+((S-x0)/(x1-x0))*iw;
   const Y=v=>padT+((yMax-v)/(yMax-yMin))*ih;
   let d='';
   pts.forEach((p,i)=>{ d+=(i?'L':'M')+X(p[0]).toFixed(1)+','+Y(p[1]).toFixed(1)+' '; });
   const zeroY=Y(0);
+  const periodY=Y(prior);
   const sx=Math.max(x0,Math.min(x1,spot));
   // ticks: range ends plus every open-position strike, so added wings stay visible
   let xt='', yt='';
@@ -698,14 +707,27 @@ function buildPayoffSvg(spot){
     xt+=`<line x1="${X(S)}" y1="${padT}" x2="${X(S)}" y2="${padT+ih}" stroke="#2a3a55" stroke-width="1"/>`;
     xt+=`<text x="${X(S)}" y="${H-10}" fill="#9aa8bf" font-size="11" text-anchor="middle">${S}</text>`;
   }
-  const yTicks=[yMin,0,yMax];
+  const yTicks=[...new Set([yMin,0,prior,yMax])].sort((a,b)=>a-b);
   for(const v of yTicks){
     yt+=`<text x="${padL-6}" y="${Y(v)+4}" fill="#9aa8bf" font-size="11" text-anchor="end">${Math.round(v/1000)}k</text>`;
   }
+  const sameLine=Math.abs(zeroY-periodY)<8;
+  let zeroLabelY=zeroY-4, periodLabelY=periodY-4;
+  if(!sameLine && Math.abs(zeroY-periodY)<14){
+    if(zeroY<periodY){ zeroLabelY=zeroY-4; periodLabelY=periodY+12; }
+    else { periodLabelY=periodY-4; zeroLabelY=zeroY+12; }
+  }
+  const periodLine = sameLine ? '' : `<line x1="${padL}" y1="${periodY}" x2="${padL+iw}" y2="${periodY}" stroke="#7ee0a8" stroke-width="1.4" stroke-dasharray="6 4"/>
+    <text x="${padL+6}" y="${periodLabelY}" fill="#7ee0a8" font-size="10">本期盈亏平衡</text>`;
+  const zeroLabel = sameLine
+    ? `<text x="${padL+6}" y="${zeroLabelY}" fill="#7ee0a8" font-size="10">本期 / 合计盈亏平衡</text>`
+    : `<text x="${padL+6}" y="${zeroLabelY}" fill="#9aa8bf" font-size="10">合计盈亏平衡</text>`;
   return `<svg class="payoff" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
     <rect x="0" y="0" width="${W}" height="${H}" fill="#0f1828"/>
     ${xt}${yt}
     <line x1="${padL}" y1="${zeroY}" x2="${padL+iw}" y2="${zeroY}" stroke="#3a4a66" stroke-dasharray="4 4"/>
+    ${zeroLabel}
+    ${periodLine}
     <path d="${d}" fill="none" stroke="#59a5ff" stroke-width="2.5"/>
     <line x1="${X(sx)}" y1="${padT}" x2="${X(sx)}" y2="${padT+ih}" stroke="#ffb454" stroke-width="1.5" stroke-dasharray="5 3"/>
     <circle cx="${X(sx)}" cy="${Y(payoffAt(sx))}" r="4" fill="#ffb454"/>
@@ -754,7 +776,7 @@ async function pullQuotes(){
   renderStrat(); renderBasis(); renderPos();
 }
 
-const APP_VER='202612011444';
+const APP_VER='202612031332';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
