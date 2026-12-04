@@ -63,6 +63,10 @@ h2{font-size:15px;margin:0 0 8px;font-weight:700}
 .basis-wrap{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px;overflow-x:auto}
 .tag{display:inline-block;border-radius:6px;padding:1px 6px;font-size:11px;font-weight:700;background:rgba(240,113,120,.18);color:var(--sug);margin-left:4px}
 svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius:12px}
+.sidebadge{display:inline-block;border-radius:8px;padding:3px 9px;font-size:12px;font-weight:700;background:#26344d;color:var(--muted)}
+.sidebadge.met{background:var(--win);color:#04140c}
+.sidecard.met{border-color:var(--win);box-shadow:0 0 0 1px var(--win) inset}
+.sidebox{padding:8px 0 4px;border-bottom:1px dashed var(--line)}.sidebox:last-child{border:0}
 </style>
 </head>
 <body>
@@ -79,6 +83,8 @@ svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius
 <div class="status" id="status">加载中…</div>
 <button class="refresh" id="btn" type="button">刷新</button>
 <div class="sub" id="sessHint">行情文件约每 5 分钟更新。点刷新会整页重载（躲开桌面图标缓存）。若桌面图标仍是旧版：删掉图标 → Safari 打开链接 → 再添加到主屏幕。</div>
+
+<div class="card sidecard" id="sideTpCard"></div>
 
 <section class="panel on" id="panelStrat">
   <div class="grid2" id="mkt"></div>
@@ -577,6 +583,62 @@ function netCreditPts(){
   }
   return c;
 }
+/** 单边止盈提醒阈值：该边浮动盈亏 ≥ SIDE_TP × 该边开仓净收权利金 即「可平仓」（tools/side_alert.py 同一数值，改这里也要改那边） */
+const SIDE_TP = 0.65;
+/** 按期权类型分边（Put 边 / Call 边），与 renderPos 同一套盯市（markOf，未扣手续费） */
+function sideTpStatus(){
+  const out=[];
+  for(const cp of ['P','C']){
+    const legs=POSITION.legs.filter(L=>L.cp===cp);
+    if(!legs.length) continue;
+    let credit=0, floating=0; const missing=[];
+    for(const L of legs){
+      credit += (L.side==='short'?1:-1)*L.entry*L.qty;
+      const mk=markOf(getOpt(L.cp,L.strike));
+      if(mk==null){ missing.push(cp+L.strike); continue; }
+      floating += (L.side==='short'?(L.entry-mk):(mk-L.entry))*L.qty;
+    }
+    const st={cp, name:cp==='P'?'Put 边':'Call 边', legs, creditPts:credit, creditYen:credit*POSITION.mult, missing};
+    if(!(credit>0)){ st.state='na'; }
+    else if(missing.length){ st.state='missing'; }
+    else{
+      st.state='ok';
+      st.floatingPts=floating; st.floatingYen=floating*POSITION.mult;
+      st.pct=floating/credit;
+      st.targetYen=SIDE_TP*credit*POSITION.mult;
+      st.gapYen=st.targetYen-st.floatingYen;
+      st.met=floating>=SIDE_TP*credit-1e-9;
+    }
+    out.push(st);
+  }
+  return out;
+}
+function renderSideTp(){
+  const el=document.getElementById('sideTpCard'); if(!el) return;
+  const sides=sideTpStatus();
+  const thr=Math.round(SIDE_TP*100);
+  const anyMet=sides.some(S=>S.met);
+  el.className='card sidecard'+(anyMet?' met':'');
+  if(!sides.length){ el.innerHTML=`<h2>单边止盈提醒（${thr}%）</h2><div class="note">当前无持仓</div>`; return; }
+  const boxes=sides.map(S=>{
+    const legTxt=S.legs.map(L=>(L.side==='short'?'卖':'买')+L.cp+L.strike).join(' ');
+    if(S.state==='na') return `<div class="sidebox"><div class="row"><span><strong>${S.name}</strong> <span class="tiny">${legTxt}</span></span><span class="sidebadge">无净收，不适用</span></div>
+      <div class="tiny">开仓净收 ${S.creditPts.toFixed(1)} 点 ≈ ${yen(S.creditYen)}</div></div>`;
+    if(S.state==='missing') return `<div class="sidebox"><div class="row"><span><strong>${S.name}</strong> <span class="tiny">${legTxt}</span></span><span class="sidebadge">行情缺失，暂不判断</span></div>
+      <div class="tiny">缺行情：${S.missing.join(', ')}</div></div>`;
+    const badge=S.met?`<span class="sidebadge met">已达 ${thr}%，可考虑平掉这一边</span>`:`<span class="sidebadge">未达 ${thr}%</span>`;
+    const cls=S.floatingYen>=0?'win':'loss';
+    const gap=S.met?`已超目标 ${yen(-S.gapYen)}`:`距目标还差 ${yen(S.gapYen)}`;
+    return `<div class="sidebox"><div class="row"><span><strong>${S.name}</strong> <span class="tiny">${legTxt}</span></span>${badge}</div>
+      <div class="row"><span>开仓净收（预计盈利）</span><strong>${S.creditPts.toFixed(1)} 点 ≈ ${yen(S.creditYen)}</strong></div>
+      <div class="row"><span>当前浮动</span><strong class="${cls}">${yen(S.floatingYen)}</strong></div>
+      <div class="row"><span>已兑现进度</span><strong class="${cls}">${(S.pct*100).toFixed(1)}%</strong></div>
+      <div class="row"><span>目标（${thr}%）</span><strong>${yen(S.targetYen)}</strong></div>
+      <div class="row"><span>距离目标</span><strong class="${S.met?'win':''}">${gap}</strong></div></div>`;
+  }).join('');
+  el.innerHTML=`<h2>单边止盈提醒（${thr}%）</h2>${boxes}
+    <div class="tiny">每边＝该类型全部未平腿（卖腿开仓价−最新价，买腿最新价−开仓价）×${POSITION.mult}，未扣手续费；用最新价（无则买卖中价）。达到后只是提醒，是否平仓你自己定。</div>`;
+}
 function codeMonth(code){
   const m=String(code||'').match(/^(?:MO|IM)(\d{4})/);
   return m?m[1]:'';
@@ -649,6 +711,7 @@ function renderPos(){
     return `<div class="row"><span>${T.date} ${T.time} ${closeZh} ${cpZh} ${T.strike} ×${T.qty}${extra}</span>
       <span>开 ${T.entry.toFixed(1)} · 平 ${T.exit.toFixed(1)} · <strong class="${cls}">${yen(pnl)}</strong></span></div>`;
   });
+  renderSideTp();
   document.getElementById('posSummary').innerHTML=`
     <h2>现有持仓 · ${POSITION.code}</h2>
     <div class="row"><span>到期</span><strong>${POSITION.exp}</strong></div>
@@ -776,7 +839,7 @@ async function pullQuotes(){
   renderStrat(); renderBasis(); renderPos();
 }
 
-const APP_VER='202612031332';
+const APP_VER='202612041842';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
