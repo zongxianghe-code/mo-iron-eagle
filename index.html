@@ -129,7 +129,7 @@ svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius
 
 <script>
 /* 单边止盈常量须在任何渲染调用前初始化 */
-const SIDE_TP = 0.65;
+const SIDE_TP = 0.80;
 const SIDE_TP_WIDTH = 400;
 const FALLBACK = {
   asOf:'2026-11-05 10:02 Asia/Shanghai',
@@ -629,7 +629,7 @@ function pairIdOf(cp,kShort,kLong){ return cp+kShort+'-'+cp+kLong; }
  * - 只做空头价差：Put 的 K_空 = K_多 + 400，Call 的 K_多 = K_空 + 400。相差 400 但方向相反的借记价差不配对；
  * - 每个手数最多进一组。同一目标行权价有多条多头腿、或同一空头行权价有多条空头腿时，按 POSITION.legs 出现顺序依次撮合；
  * - 因一个空头行权价只对应唯一的多头目标价，行权价层面不会一对多；
- * - 配不上的腿进 leftover，不计算 65%，不提醒。
+ * - 配不上的腿进 leftover，不计算 80%，不提醒。
  */
 function sideTpPairs(){
   const longAvail=POSITION.legs.map((L,i)=>({L,i,left:L.qty||1})).filter(x=>x.L.side==='long');
@@ -927,7 +927,7 @@ async function pullQuotes(){
   renderStrat(); renderBasis(); renderPos();
 }
 
-const APP_VER='202612071329';
+const APP_VER='202612071404';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();

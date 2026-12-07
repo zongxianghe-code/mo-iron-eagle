@@ -15,7 +15,7 @@ Pairing (keep identical to index.html):
   - Each lot is in at most one pair. Multiple legs at the same strike are matched
     in POSITION.legs order. A short strike maps to exactly one long-strike target,
     so there is no strike-level ambiguity.
-  - Unpaired legs are listed as leftover and never generate a 65% alert
+  - Unpaired legs are listed as leftover and never generate a SIDE_TP alert
     (no defined 400-wing credit).
 
 A pair is MET when floating P&L of its two legs (mark vs entry, x mult, before fees)
@@ -26,12 +26,15 @@ Pair id is stable: {cp}{K_short}-{cp}{K_long}, e.g. P5900-P5500, C6000-C6400.
 
 NEW-alert rule: new = pair is met AND was not already alerted for this exact
 (leg set + entries + qty) of the pair.
-Re-arm: pct drops below SIDE_TP - HYST (5 pct points of credit), or the pair's
-legs change (including a fill that alters qty/entry). A disappeared pair is
-dropped from state.
+Re-arm: pct drops below SIDE_TP - HYST (5 percentage points of credit, i.e. 75%
+when SIDE_TP is 80%), or the pair's legs change (including a fill that alters
+qty/entry). A disappeared pair is dropped from state.
+If SIDE_TP itself changes, all alerted flags are cleared so a pair can fire a
+NEW alert the first time it reaches the new threshold. Changing the threshold
+does not invent an alert for a pair that is still below it.
 
 Last stdout line (machine readable), always starts with SIDE_ALERT:
-  SIDE_ALERT new=<id,id|none> met=<id,id|none> asOf=<quotes asOf, spaces as _> thr=65% <id>=<pct%|na|missing> ... leftover=<P6100,P5200|none>
+  SIDE_ALERT new=<id,id|none> met=<id,id|none> asOf=<quotes asOf, spaces as _> thr=80% <id>=<pct%|na|missing> ... leftover=<P6100,P5200|none>
 new != none  <=>  「新触发，需要提醒」 (alert once per id listed in new).
 Exit code is 0 either way (use stdout).
 """
@@ -46,9 +49,9 @@ import snapshot_close as sc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TZ = ZoneInfo("Asia/Shanghai")
-SIDE_TP = 0.65   # keep equal to `const SIDE_TP` in index.html
+SIDE_TP = 0.80   # keep equal to `const SIDE_TP` in index.html
 SIDE_TP_WIDTH = 400
-HYST = 0.05      # re-arm once pct < SIDE_TP - HYST
+HYST = 0.05      # re-arm once pct < SIDE_TP - HYST (75% when threshold is 80%)
 EPS = 1e-9
 
 
@@ -200,11 +203,40 @@ def pair_status(page: dict, quotes: dict) -> tuple[dict, list]:
     return out, leftover
 
 
+def load_state(path: Path) -> dict:
+    """Load {threshold, hysteresis, pairs}. Accepts the older flat {pair_id: rec} file."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except Exception:  # noqa: BLE001
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    if isinstance(raw.get("pairs"), dict):
+        return {
+            "threshold": raw.get("threshold"),
+            "hysteresis": raw.get("hysteresis"),
+            "pairs": raw["pairs"],
+        }
+    pairs = {k: v for k, v in raw.items() if isinstance(v, dict) and ("sig" in v or "alerted" in v)}
+    return {"threshold": raw.get("threshold"), "hysteresis": raw.get("hysteresis"), "pairs": pairs}
+
+
 def apply_state(pairs: dict, state: dict, now_s: str) -> tuple[list, dict]:
-    """Return (newly_met_ids, new_state). State per pair id: {sig, alerted, alertedAt, pctAtAlert}."""
+    """Return (newly_met_ids, wrapped state).
+
+    State file shape: {threshold, hysteresis, pairs: {id: {sig, alerted, alertedAt, pctAtAlert}}}.
+    If the stored threshold differs from the current SIDE_TP, every alerted flag is
+    cleared first — a pair previously notified at 65% can fire again at 80%.
+    This does not invent a new alert unless the pair is already at the new threshold.
+    """
+    prev_all = dict(state.get("pairs") or {})
+    if state.get("threshold") != SIDE_TP:
+        for k, v in list(prev_all.items()):
+            if isinstance(v, dict):
+                prev_all[k] = {**v, "alerted": False, "alertedAt": None, "pctAtAlert": None}
     new, ns = [], {}
     for name, st in pairs.items():
-        prev = state.get(name) or {}
+        prev = prev_all.get(name) or {}
         rec = {
             "sig": st["sig"],
             "alerted": bool(prev.get("alerted")),
@@ -222,7 +254,7 @@ def apply_state(pairs: dict, state: dict, now_s: str) -> tuple[list, dict]:
             elif rec["alerted"] and st["pct"] is not None and st["pct"] < SIDE_TP - HYST - EPS:
                 rec.update(alerted=False, alertedAt=None, pctAtAlert=None)
         ns[name] = rec
-    return new, ns
+    return new, {"threshold": SIDE_TP, "hysteresis": HYST, "pairs": ns}
 
 
 def fmt_pct(st: dict | None) -> str:
@@ -246,12 +278,7 @@ def main() -> int:
     quotes = json.loads(Path(a.quotes).read_text(encoding="utf-8"))
     pairs, leftover = pair_status(page, quotes)
     sp = Path(a.state)
-    try:
-        state = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {}
-        if not isinstance(state, dict):
-            state = {}
-    except Exception:  # noqa: BLE001
-        state = {}
+    state = load_state(sp)
     now_s = datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")
     new, ns = apply_state(pairs, state, now_s)
     met = [pid for pid, st in pairs.items() if st["met"]]
