@@ -17,9 +17,11 @@
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans SC",sans-serif;background:var(--bg);color:var(--text);padding:16px;padding-bottom:64px}
 h1{font-size:22px;margin:0 0 4px}
 .sub{color:var(--muted);font-size:13px;line-height:1.45;margin:0 0 8px}
-.tabs{display:flex;gap:8px;margin:0 0 12px}
-.tabs button{flex:1;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:12px;padding:12px 8px;font-size:14px;font-weight:600}
+.tabs{display:flex;gap:6px;margin:0 0 12px}
+.tabs button{flex:1;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:12px;padding:10px 4px;font-size:13px;font-weight:600;line-height:1.2;white-space:nowrap}
 .tabs button.on{background:var(--accent);color:#041018;border:0}
+.tabbadge{display:none;margin-left:3px;background:var(--win);color:#04140c;border-radius:999px;min-width:16px;padding:0 5px;font-size:10px;font-weight:800;line-height:16px;vertical-align:middle}
+.tabbadge.on{display:inline-block}
 .seg{display:flex;gap:8px;margin:0 0 14px}
 .seg button{flex:1;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:12px;padding:12px;font-size:15px}
 .seg button.on{background:var(--accent);color:#041018;border:0;font-weight:700}
@@ -79,12 +81,11 @@ svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius
   <button type="button" id="tabStrat" class="on">策略盘口</button>
   <button type="button" id="tabBasis">贴水年化</button>
   <button type="button" id="tabPos">现有持仓</button>
+  <button type="button" id="tabTp">单边止盈<span class="tabbadge" id="tabTpBadge"></span></button>
 </div>
 <div class="status" id="status">加载中…</div>
 <button class="refresh" id="btn" type="button">刷新</button>
 <div class="sub" id="sessHint">行情文件约每 5 分钟更新。点刷新会整页重载（躲开桌面图标缓存）。若桌面图标仍是旧版：删掉图标 → Safari 打开链接 → 再添加到主屏幕。</div>
-
-<div class="card sidecard" id="sideTpCard"></div>
 
 <section class="panel on" id="panelStrat">
   <div class="grid2" id="mkt"></div>
@@ -120,6 +121,10 @@ svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius
     <div id="posChart"></div>
     <div class="note" id="posChartNote"></div>
   </div>
+</section>
+
+<section class="panel" id="panelTp">
+  <div class="card sidecard" id="sideTpCard"></div>
 </section>
 
 <script>
@@ -325,9 +330,10 @@ document.getElementById('btn').onclick=()=>manualRefresh();
 document.getElementById('tabStrat').onclick=()=>showTab('strat');
 document.getElementById('tabBasis').onclick=()=>showTab('basis');
 document.getElementById('tabPos').onclick=()=>showTab('pos');
+document.getElementById('tabTp').onclick=()=>showTab('tp');
 
 function showTab(name){
-  const map={strat:['tabStrat','panelStrat'],basis:['tabBasis','panelBasis'],pos:['tabPos','panelPos']};
+  const map={strat:['tabStrat','panelStrat'],basis:['tabBasis','panelBasis'],pos:['tabPos','panelPos'],tp:['tabTp','panelTp']};
   if(!map[name]) name='strat';
   for(const k of Object.keys(map)){
     const on=k===name;
@@ -336,11 +342,13 @@ function showTab(name){
   }
   location.hash=name==='strat'?'strat':name;
   if(name==='pos') renderPos();
+  if(name==='tp') renderSideTp();
 }
 (function initHash(){
   const h=(location.hash||'').replace('#','');
   if(h==='basis') showTab('basis');
   else if(h==='pos'||h==='hold') showTab('pos');
+  else if(h==='tp'||h==='sidetp') showTab('tp');
 })();
 
 function shanghaiNow(){
@@ -583,61 +591,114 @@ function netCreditPts(){
   }
   return c;
 }
-/** 单边止盈提醒阈值：该边浮动盈亏 ≥ SIDE_TP × 该边开仓净收权利金 即「可平仓」（tools/side_alert.py 同一数值，改这里也要改那边） */
+/** 单边止盈阈值：一组相差 400 的空+多腿，浮动 ≥ SIDE_TP × 该组开仓净收 即「可平仓」（与 tools/side_alert.py 保持同一数值与配对规则） */
 const SIDE_TP = 0.65;
-/** 按期权类型分边（Put 边 / Call 边），与 renderPos 同一套盯市（markOf，未扣手续费） */
-function sideTpStatus(){
-  const out=[];
-  for(const cp of ['P','C']){
-    const legs=POSITION.legs.filter(L=>L.cp===cp);
-    if(!legs.length) continue;
-    let credit=0, floating=0; const missing=[];
-    for(const L of legs){
-      credit += (L.side==='short'?1:-1)*L.entry*L.qty;
-      const mk=markOf(getOpt(L.cp,L.strike));
-      if(mk==null){ missing.push(cp+L.strike); continue; }
-      floating += (L.side==='short'?(L.entry-mk):(mk-L.entry))*L.qty;
+const SIDE_TP_WIDTH = 400;
+function targetLongStrike(cp,kShort){ return cp==='P' ? kShort-SIDE_TP_WIDTH : kShort+SIDE_TP_WIDTH; }
+function pairIdOf(cp,kShort,kLong){ return cp+kShort+'-'+cp+kLong; }
+/**
+ * 配对规则（与 tools/side_alert.py 相同）：
+ * - 同一期权类型（P 配 P，C 配 C），必须一空一多；
+ * - 只做空头价差：Put 的 K_空 = K_多 + 400，Call 的 K_多 = K_空 + 400。相差 400 但方向相反的借记价差不配对；
+ * - 每个手数最多进一组。同一目标行权价有多条多头腿、或同一空头行权价有多条空头腿时，按 POSITION.legs 出现顺序依次撮合；
+ * - 因一个空头行权价只对应唯一的多头目标价，行权价层面不会一对多；
+ * - 配不上的腿进 leftover，不计算 65%，不提醒。
+ */
+function sideTpPairs(){
+  const longAvail=POSITION.legs.map((L,i)=>({L,i,left:L.qty||1})).filter(x=>x.L.side==='long');
+  const shorts=POSITION.legs.map((L,i)=>({L,i})).filter(x=>x.L.side==='short')
+    .sort((a,b)=> (a.L.cp===b.L.cp?0:(a.L.cp==='P'?-1:1)) || a.L.strike-b.L.strike || a.i-b.i);
+  const map=new Map();
+  const leftover=[];
+  for(const s of shorts){
+    let left=s.L.qty||1;
+    const want=targetLongStrike(s.L.cp,s.L.strike);
+    for(const t of longAvail){
+      if(left<=0) break;
+      if(t.L.cp!==s.L.cp || t.L.strike!==want || t.left<=0) continue;
+      const take=Math.min(left,t.left);
+      const id=pairIdOf(s.L.cp,s.L.strike,t.L.strike);
+      if(!map.has(id)) map.set(id,{id,cp:s.L.cp,kShort:s.L.strike,kLong:t.L.strike,shorts:[],longs:[]});
+      const P=map.get(id);
+      P.shorts.push({leg:s.L,qty:take});
+      P.longs.push({leg:t.L,qty:take});
+      t.left-=take; left-=take;
     }
-    const st={cp, name:cp==='P'?'Put 边':'Call 边', legs, creditPts:credit, creditYen:credit*POSITION.mult, missing};
-    if(!(credit>0)){ st.state='na'; }
-    else if(missing.length){ st.state='missing'; }
-    else{
-      st.state='ok';
-      st.floatingPts=floating; st.floatingYen=floating*POSITION.mult;
-      st.pct=floating/credit;
-      st.targetYen=SIDE_TP*credit*POSITION.mult;
-      st.gapYen=st.targetYen-st.floatingYen;
-      st.met=floating>=SIDE_TP*credit-1e-9;
-    }
-    out.push(st);
+    if(left>0) leftover.push({leg:s.L,qty:left});
   }
-  return out;
+  for(const t of longAvail){ if(t.left>0) leftover.push({leg:t.L,qty:t.left}); }
+  leftover.sort((a,b)=> (a.leg.cp===b.leg.cp?0:(a.leg.cp==='P'?-1:1)) || (a.leg.side===b.leg.side?0:(a.leg.side==='short'?-1:1)) || a.leg.strike-b.leg.strike);
+  const pairs=[...map.values()].sort((a,b)=> (a.cp===b.cp?0:(a.cp==='P'?-1:1)) || a.kShort-b.kShort);
+  for(const P of pairs){
+    P.name='空 '+P.cp+P.kShort+' + 多 '+P.cp+P.kLong;
+    let credit=0, floating=0; const missing=[];
+    const walk=(items,signShort)=>{
+      for(const it of items){
+        const L=it.leg, q=it.qty;
+        credit += (signShort?1:-1)*L.entry*q;
+        const mk=markOf(getOpt(L.cp,L.strike));
+        if(mk==null){ missing.push(L.cp+L.strike); continue; }
+        floating += (signShort?(L.entry-mk):(mk-L.entry))*q;
+      }
+    };
+    walk(P.shorts,true); walk(P.longs,false);
+    P.creditPts=credit; P.creditYen=credit*POSITION.mult; P.missing=[...new Set(missing)];
+    P.qty=P.shorts.reduce((a,it)=>a+it.qty,0);
+    if(!(credit>0)){ P.state='na'; P.met=false; }
+    else if(P.missing.length){ P.state='missing'; P.met=false; }
+    else{
+      P.state='ok';
+      P.floatingPts=floating; P.floatingYen=floating*POSITION.mult;
+      P.pct=floating/credit;
+      P.targetYen=SIDE_TP*credit*POSITION.mult;
+      P.gapYen=P.targetYen-P.floatingYen;
+      P.met=floating>=SIDE_TP*credit-1e-9;
+    }
+  }
+  return {pairs, leftover};
 }
+function sideTpStatus(){ return sideTpPairs().pairs; }
+function leftoverLabel(it){ return (it.leg.side==='short'?'卖':'买')+' '+it.leg.cp+it.leg.strike+(it.qty!==(it.leg.qty||1) || it.qty>1 ? ' ×'+it.qty : ''); }
 function renderSideTp(){
   const el=document.getElementById('sideTpCard'); if(!el) return;
-  const sides=sideTpStatus();
+  const {pairs, leftover}=sideTpPairs();
   const thr=Math.round(SIDE_TP*100);
-  const anyMet=sides.some(S=>S.met);
-  el.className='card sidecard'+(anyMet?' met':'');
-  if(!sides.length){ el.innerHTML=`<h2>单边止盈提醒（${thr}%）</h2><div class="note">当前无持仓</div>`; return; }
-  const boxes=sides.map(S=>{
-    const legTxt=S.legs.map(L=>(L.side==='short'?'卖':'买')+L.cp+L.strike).join(' ');
-    if(S.state==='na') return `<div class="sidebox"><div class="row"><span><strong>${S.name}</strong> <span class="tiny">${legTxt}</span></span><span class="sidebadge">无净收，不适用</span></div>
-      <div class="tiny">开仓净收 ${S.creditPts.toFixed(1)} 点 ≈ ${yen(S.creditYen)}</div></div>`;
-    if(S.state==='missing') return `<div class="sidebox"><div class="row"><span><strong>${S.name}</strong> <span class="tiny">${legTxt}</span></span><span class="sidebadge">行情缺失，暂不判断</span></div>
-      <div class="tiny">缺行情：${S.missing.join(', ')}</div></div>`;
-    const badge=S.met?`<span class="sidebadge met">已达 ${thr}%，可考虑平掉这一边</span>`:`<span class="sidebadge">未达 ${thr}%</span>`;
-    const cls=S.floatingYen>=0?'win':'loss';
-    const gap=S.met?`已超目标 ${yen(-S.gapYen)}`:`距目标还差 ${yen(S.gapYen)}`;
-    return `<div class="sidebox"><div class="row"><span><strong>${S.name}</strong> <span class="tiny">${legTxt}</span></span>${badge}</div>
-      <div class="row"><span>开仓净收（预计盈利）</span><strong>${S.creditPts.toFixed(1)} 点 ≈ ${yen(S.creditYen)}</strong></div>
-      <div class="row"><span>当前浮动</span><strong class="${cls}">${yen(S.floatingYen)}</strong></div>
-      <div class="row"><span>已兑现进度</span><strong class="${cls}">${(S.pct*100).toFixed(1)}%</strong></div>
-      <div class="row"><span>目标（${thr}%）</span><strong>${yen(S.targetYen)}</strong></div>
-      <div class="row"><span>距离目标</span><strong class="${S.met?'win':''}">${gap}</strong></div></div>`;
+  const metN=pairs.filter(P=>P.met).length;
+  const badge=document.getElementById('tabTpBadge');
+  if(badge){ if(metN>0){ badge.textContent=String(metN); badge.classList.add('on'); } else { badge.textContent=''; badge.classList.remove('on'); } }
+  el.className='card sidecard'+(metN?' met':'');
+  if(!pairs.length && !leftover.length){ el.innerHTML=`<h2>单边止盈提醒（${thr}%）</h2><div class="note">当前无持仓</div>`; return; }
+  const boxes=pairs.map(P=>{
+    const qTxt=P.qty>1?(' ×'+P.qty):'';
+    if(P.state==='na') return `<div class="sidebox"><div class="row"><span><strong>${P.name}</strong><span class="tiny">${qTxt} · ${P.id}</span></span><span class="sidebadge">无净收，不适用</span></div>
+      <div class="tiny">开仓净收 ${P.creditPts.toFixed(1)} 点 ≈ ${yen(P.creditYen)}</div></div>`;
+    if(P.state==='missing') return `<div class="sidebox"><div class="row"><span><strong>${P.name}</strong><span class="tiny">${qTxt} · ${P.id}</span></span><span class="sidebadge">行情缺失，暂不判断</span></div>
+      <div class="tiny">缺行情：${P.missing.join(', ')}</div></div>`;
+    const pill=P.met?`<span class="sidebadge met">已达 ${thr}%，可考虑平掉这一组</span>`:`<span class="sidebadge">未达 ${thr}%</span>`;
+    const cls=P.floatingYen>=0?'win':'loss';
+    const gap=P.met?`已超目标 ${yen(-P.gapYen)}`:`距目标还差 ${yen(P.gapYen)}`;
+    return `<div class="sidebox"><div class="row"><span><strong>${P.name}</strong><span class="tiny">${qTxt} · ${P.id}</span></span>${pill}</div>
+      <div class="row"><span>开仓净收（预计盈利）</span><strong>${P.creditPts.toFixed(1)} 点 ≈ ${yen(P.creditYen)}</strong></div>
+      <div class="row"><span>当前浮动</span><strong class="${cls}">${yen(P.floatingYen)}</strong></div>
+      <div class="row"><span>已兑现进度</span><strong class="${cls}">${(P.pct*100).toFixed(1)}%</strong></div>
+      <div class="row"><span>目标（${thr}%）</span><strong>${yen(P.targetYen)}</strong></div>
+      <div class="row"><span>距离目标</span><strong class="${P.met?'win':''}">${gap}</strong></div></div>`;
   }).join('');
-  el.innerHTML=`<h2>单边止盈提醒（${thr}%）</h2>${boxes}
-    <div class="tiny">每边＝该类型全部未平腿（卖腿开仓价−最新价，买腿最新价−开仓价）×${POSITION.mult}，未扣手续费；用最新价（无则买卖中价）。达到后只是提醒，是否平仓你自己定。</div>`;
+  let leftHtml='';
+  if(leftover.length){
+    const rows=leftover.map(it=>{
+      const L=it.leg, mk=markOf(getOpt(L.cp,L.strike));
+      let pnlTxt='—', cls='';
+      if(mk!=null){
+        const yenV=(L.side==='short'?(L.entry-mk):(mk-L.entry))*it.qty*POSITION.mult;
+        cls=yenV>=0?'win':'loss'; pnlTxt=yen(yenV);
+      }
+      return `<div class="row"><span>${leftoverLabel(it)}</span><span>开 ${L.entry.toFixed(1)} · 最新 ${mk==null?'—':mk.toFixed(1)} · <strong class="${cls}">${pnlTxt}</strong></span></div>`;
+    }).join('');
+    leftHtml=`<div class="sidebox"><div class="k">未配对（行权价相差不是 400，无本组净收，不按 ${thr}% 提醒）</div>${rows}</div>`;
+  }
+  el.innerHTML=`<h2>单边止盈提醒（${thr}%）</h2>${boxes||'<div class="note">没有相差 400 的空+多组合</div>'}${leftHtml}
+    <div class="tiny">每组＝同一类型、相差 ${SIDE_TP_WIDTH} 点的一空一多（Put 空头行权价比多头高 400，Call 多头比空头高 400）。浮动＝（卖腿开仓价−最新价 + 买腿最新价−开仓价）×手数×${POSITION.mult}，未扣手续费；用最新价（无则买卖中价）。达到后只是提醒，是否平仓你自己定。</div>`;
 }
 function codeMonth(code){
   const m=String(code||'').match(/^(?:MO|IM)(\d{4})/);
@@ -839,7 +900,7 @@ async function pullQuotes(){
   renderStrat(); renderBasis(); renderPos();
 }
 
-const APP_VER='202612041842';
+const APP_VER='202612070937';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
