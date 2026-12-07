@@ -128,6 +128,9 @@ svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius
 </section>
 
 <script>
+/* 单边止盈常量须在任何渲染调用前初始化 */
+const SIDE_TP = 0.65;
+const SIDE_TP_WIDTH = 400;
 const FALLBACK = {
   asOf:'2026-11-05 10:02 Asia/Shanghai',
   idx:{name:'中证1000',last:6680.53,chg:168.73,pct:2.59},
@@ -592,8 +595,6 @@ function netCreditPts(){
   return c;
 }
 /** 单边止盈阈值：一组相差 400 的空+多腿，浮动 ≥ SIDE_TP × 该组开仓净收 即「可平仓」（与 tools/side_alert.py 保持同一数值与配对规则） */
-const SIDE_TP = 0.65;
-const SIDE_TP_WIDTH = 400;
 function targetLongStrike(cp,kShort){ return cp==='P' ? kShort-SIDE_TP_WIDTH : kShort+SIDE_TP_WIDTH; }
 function pairIdOf(cp,kShort,kLong){ return cp+kShort+'-'+cp+kLong; }
 /**
@@ -900,7 +901,7 @@ async function pullQuotes(){
   renderStrat(); renderBasis(); renderPos();
 }
 
-const APP_VER='202612070937';
+const APP_VER='202612070950';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
