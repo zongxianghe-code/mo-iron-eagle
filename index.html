@@ -142,13 +142,23 @@ let basisData={idx:{},fut:{},time:'',live:false};
 const fee=16.5, mult=100;
 const STRIKE_OFFS=[-500,-400,-300,-200,-100,0,100,200,300,400,500,600,700,800];
 const EXP={'2611':'2026-11-20','2612':'2026-12-18','2701':'2027-01-15','2702':'2027-02-19','2703':'2027-03-19','2706':'2027-06-18'};
-/** 到期日 = 第三个周五（EXP 表优先，缺省按规则推算，便于 2612→2701→… 自动滚动） */
+/** 法定假日（若第三周五撞假则顺延到下一交易日；名单可按交易所安排增补） */
+const EXP_HOLIDAYS=new Set(['2026-01-01','2026-01-02','2027-01-01']);
+/** 到期日 = 第三个周五（EXP 表优先；缺省按规则推算，假日顺延） */
 function expOf(code){
   if(EXP[code]) return EXP[code];
   const y=2000+(+code.slice(0,2)), m=+code.slice(2);
   const first=new Date(Date.UTC(y,m-1,1)); const dow=first.getUTCDay(); // 0=Sun
-  const day=1+((5-dow+7)%7)+14;
-  return `${y}-${String(m).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+  let day=1+((5-dow+7)%7)+14;
+  let iso=`${y}-${String(m).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+  for(let i=0;i<10;i++){
+    const dt=new Date(iso+'T00:00:00Z');
+    const w=dt.getUTCDay();
+    if(w!==0&&w!==6&&!EXP_HOLIDAYS.has(iso)) return iso;
+    dt.setUTCDate(dt.getUTCDate()+1);
+    iso=dt.toISOString().slice(0,10);
+  }
+  return iso;
 }
 function nextMonthCode(code){ let y=+code.slice(0,2), m=+code.slice(2)+1; if(m>12){m=1;y++;} return String(y).padStart(2,'0')+String(m).padStart(2,'0'); }
 /** 剩余交易日：今天(15:00 前)起算到到期日，含到期日；仅排除周末，未排除法定假日（近似） */
@@ -172,6 +182,24 @@ function pickSignalMonth(t){
   const days=tradingDaysLeft(near,t);
   return days<=5?{near,month:nextMonthCode(near),nearDays:days,switched:true}:{near,month:near,nearDays:days,switched:false};
 }
+/** 中金所股指期货合约月份：当月、下月及随后两个季月（3/6/9/12）。到期日 15:00（北京时间）收盘后自动去掉并递补新合约；到期当天仍保留。 */
+function listedFutMonths(t){
+  t=t||shanghaiNow();
+  let near=t.date.slice(2,4)+t.date.slice(5,7);
+  for(let i=0;i<3;i++){
+    const e=expOf(near);
+    if(t.date<e || (t.date===e && t.hour<15)) break;
+    near=nextMonthCode(near);
+  }
+  const months=[near, nextMonthCode(near)];
+  let code=nextMonthCode(months[1]);
+  while(months.length<4){
+    const mo=+code.slice(2);
+    if(mo===3||mo===6||mo===9||mo===12) months.push(code);
+    code=nextMonthCode(code);
+  }
+  return months;
+}
 /** 交易时段累计分钟（9:30–11:30、13:00–15:00，周末不计），用于“交易时间 N 小时前” */
 function tradMin(ts){
   const m=/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(ts); if(!m) return null;
@@ -194,8 +222,8 @@ function evalIvDown(hist,month){
   return {state:(cur.iv<p1.iv&&p1.iv<p2.iv)?'ok':'bad',have,cur,p1,p2};
 }
 const GROUPS=[
-  {key:'IC',label:'500 IC',idx:'s_sh000905',months:['2611','2612','2703','2706']},
-  {key:'IM',label:'1000 IM',idx:'s_sh000852',months:['2611','2612','2703','2706']},
+  {key:'IC',label:'500 IC',idx:'s_sh000905'},
+  {key:'IM',label:'1000 IM',idx:'s_sh000852'},
 ];
 /** 现有持仓（剩余腿成交价，勿改） MO2612 */
 const POSITION={
@@ -556,12 +584,11 @@ function renderStrat(){
 
 function renderBasis(){
   let html='', asOf=basisData.time||'';
+  const listed=listedFutMonths();
   for(const g of GROUPS){
     const idx=basisData.idx[g.idx]; if(!idx) continue;
     html+=`<tr class="group"><td colspan="7">${g.label}　${fmt2(idx.last,2)}　<span class="${idx.pct>=0?'pos':'neg'}">${idx.pct>=0?'+':''}${fmt2(idx.pct,2)}%</span>　<span class="${idx.chg>=0?'pos':'neg'}">${idx.chg>=0?'+':''}${fmt2(idx.chg,2)}</span></td></tr>`;
-    const pref='nf_'+g.key;
-    const ms=Object.keys(basisData.fut).filter(k=>k.startsWith(pref)&&/^\d{4}$/.test(k.slice(pref.length))).map(k=>k.slice(pref.length)).sort();
-    (ms.length?ms:g.months).forEach((m,i)=>{
+    listed.forEach((m,i)=>{
       const f=basisData.fut['nf_'+g.key+m]; if(!f) return;
       const d=daysLeft(m);
       const basis=idx.last-f.last;
@@ -576,8 +603,7 @@ function renderBasis(){
     });
   }
   document.getElementById('basisTb').innerHTML=html||'<tr><td colspan="7">暂无数据</td></tr>';
-  { const ms=[...new Set(Object.keys(basisData.fut).map(k=>k.slice(-4)).filter(x=>/^\d{4}$/.test(x)))].sort();
-    document.getElementById('basisFoot').textContent='到期按第三周五：'+(ms.length?ms:['2611','2612','2703','2706']).map(m=>m+'='+expOf(m)).join('，')+'。'; }
+  document.getElementById('basisFoot').textContent='合约为当月、下月及随后两个季月；到期按第三周五（假日顺延），收盘后自动换月：'+listed.map(m=>m+'='+expOf(m)).join('，')+'。';
   setStatus();
 }
 
@@ -901,7 +927,7 @@ async function pullQuotes(){
   renderStrat(); renderBasis(); renderPos();
 }
 
-const APP_VER='202612070950';
+const APP_VER='202612071329';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();

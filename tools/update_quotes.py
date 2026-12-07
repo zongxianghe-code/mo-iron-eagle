@@ -14,13 +14,14 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "quotes.json"
 TZ = ZoneInfo("Asia/Shanghai")
-BASE = [
-    "s_sh000852", "s_sh000905",
-    "nf_IM2611", "nf_IM2612", "nf_IM2703", "nf_IM2706",
-    "nf_IC2611", "nf_IC2612", "nf_IC2703", "nf_IC2706",
-    # months that appear in the Sina list once the older ones expire (missing codes are simply ignored)
-    "nf_IM2701", "nf_IM2702", "nf_IC2701", "nf_IC2702",
-]
+INDEX_SYMBOLS = ["s_sh000852", "s_sh000905"]
+QUARTER_MONTHS = (3, 6, 9, 12)
+# CFFEX closed days that may push a 3rd-Friday expiry to the next trading day.
+# Weekend adjustment always applies; extend this set when the holiday schedule is announced.
+HOLIDAYS = {
+    date(2026, 1, 1), date(2026, 1, 2),
+    date(2027, 1, 1),
+}
 IV_HIST_KEEP_HOURS = 72   # ≈ 2 trading days plus weekend slack
 IV_HIST_MAX = 400
 SWITCH_DAYS = 5           # near month with <= this many trading days left -> use next month
@@ -114,7 +115,10 @@ def code_to_ym(code: str) -> tuple[int, int]:
 
 def exp_of(code: str) -> date:
     y, m = code_to_ym(code)
-    return third_friday(y, m)
+    d = third_friday(y, m)
+    while d.weekday() >= 5 or d in HOLIDAYS:
+        d += timedelta(days=1)
+    return d
 
 
 def next_month_code(code: str) -> str:
@@ -131,6 +135,34 @@ def near_month_code(now: datetime) -> str:
             return code
         code = next_month_code(code)
     return code
+
+
+def listed_month_codes(now: datetime) -> list[str]:
+    """CFFEX equity-index futures months: 当月, 下月, and the next two quarterly months (3/6/9/12).
+    当月 rolls after that contract's expiry-day close (15:00 Asia/Shanghai). On expiry day itself it stays listed."""
+    near = near_month_code(now)
+    months = [near, next_month_code(near)]
+    code = next_month_code(months[-1])
+    while len(months) < 4:
+        _, m = code_to_ym(code)
+        if m in QUARTER_MONTHS:
+            months.append(code)
+        code = next_month_code(code)
+    return months
+
+
+def quote_symbols(now: datetime | None = None) -> list[str]:
+    """Index + IM/IC futures for the official 4 listed months (plus the open position month if needed)."""
+    now = now or datetime.now(TZ)
+    months = listed_month_codes(now)
+    pos = position_month()
+    if pos and pos not in months:
+        months = [*months, pos]
+    out = list(INDEX_SYMBOLS)
+    for pref in ("IM", "IC"):
+        for m in months:
+            out.append(f"nf_{pref}{m}")
+    return out
 
 
 def trading_days_left(exp: date, now: datetime) -> int:
@@ -259,7 +291,7 @@ def fetch_pos_block() -> dict:
     month = position_month()
     if not month:
         return {}
-    m1 = parse_map(fetch(",".join(BASE)))
+    m1 = parse_map(fetch(",".join(quote_symbols())))
     pos_im = parse_fut(m1[f"nf_IM{month}"]) if m1.get(f"nf_IM{month}") else None
     last = (pos_im and pos_im.get("last")) or 0
     atm = int(round(last / 100.0) * 100) if last else 0
@@ -367,7 +399,7 @@ def main() -> None:
             print(f"pos* patch skipped ({e})")
         maybe_snapshot_close(now)
         return
-    m1 = parse_map(fetch(",".join(BASE)))
+    m1 = parse_map(fetch(",".join(quote_symbols(now))))
     now0 = datetime.now(TZ)
     near, sig, near_days, switched = pick_signal_month(now0)
     # legacy fields (持仓页 / snapshot_close): near-month IM + MO chain. Until 2026-11-20 that is IM2611/MO2611
@@ -400,6 +432,7 @@ def main() -> None:
         print(f"hv: skipped ({e})")
         hv = load_prev_hv()
     now = datetime.now(TZ)
+    listed = set(listed_month_codes(now0))
     payload = {
         "asOf": now.strftime("%Y-%m-%d %H:%M:%S") + " Asia/Shanghai",
         "source": "sina-via-bot",
@@ -428,12 +461,15 @@ def main() -> None:
                 "s_sh000852": parse_idx(m1["s_sh000852"]) if m1.get("s_sh000852") else None,
                 "s_sh000905": parse_idx(m1["s_sh000905"]) if m1.get("s_sh000905") else None,
             },
-            "fut": {k: parse_fut(v) for k, v in m1.items() if k.startswith("nf_")},
+            "fut": {
+                k: parse_fut(v) for k, v in m1.items()
+                if k.startswith("nf_") and len(k) >= 4 and k[-4:] in listed
+            },
             "time": (im or {}).get("time") or now.strftime("%Y-%m-%d %H:%M:%S"),
         },
     }
     OUT.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    print(f"ok {OUT} asOf={payload['asOf']} IM={im and im['last']} ATM={atm} IV={payload['iv']} legs={len(chain)} | near={near}({near_days}d) signal={sig} F={payload['signalF']} ATM={s_atm} IV={payload['signalIv']} legs={len(s_chain)} hist={len(iv_hist)} hv5/10/20={hv and (hv.get('hv5'), hv.get('hv10'), hv.get('hv20'))} live20={hv and hv.get('live20')}")
+    print(f"ok {OUT} asOf={payload['asOf']} IM={im and im['last']} ATM={atm} IV={payload['iv']} legs={len(chain)} | near={near}({near_days}d) signal={sig} F={payload['signalF']} ATM={s_atm} IV={payload['signalIv']} legs={len(s_chain)} hist={len(iv_hist)} hv5/10/20={hv and (hv.get('hv5'), hv.get('hv10'), hv.get('hv20'))} live20={hv and hv.get('live20')} basis={','.join(sorted(listed))}")
     maybe_snapshot_close(datetime.now(TZ))
 
 if __name__ == "__main__":
