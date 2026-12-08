@@ -228,7 +228,7 @@ const GROUPS=[
 /** 现有持仓（剩余腿成交价，勿改） MO2612 */
 const POSITION={
   code:'MO2612', exp:'2026-12-18', mult:100, feePerLeg:16.5,
-  // 开仓时间均为北京时间。12-01 已买平 P5600、卖平 P5700；其余为未平仓腿（含 12-01 仍持有的短 P6100）。
+  // 开仓时间均为北京时间。12-01 已买平 P5600、卖平 P5700；12-07 已买平 C6300、卖平 C6700；其余为未平仓腿（含 12-01 仍持有的短 P6100）。
   legs:[
     {side:'long',  cp:'P', strike:5200, qty:1, entry:99.8, date:'2026-11-23', time:'13:20:22'},
     {side:'long',  cp:'P', strike:5500, qty:1, entry:90.6, date:'2026-11-24', time:'10:17:11'},
@@ -236,10 +236,8 @@ const POSITION={
     {side:'short', cp:'C', strike:6000, qty:1, entry:139.6, date:'2026-11-23', time:'13:21:15'},
     {side:'short', cp:'P', strike:6100, qty:1, entry:156.0, date:'2026-12-01', time:'14:25:42'},
     {side:'short', cp:'C', strike:6200, qty:1, entry:161.0, date:'2026-11-27', time:'14:03:33'},
-    {side:'short', cp:'C', strike:6300, qty:1, entry:180.8, date:'2026-11-30', time:'14:47:46'},
     {side:'long',  cp:'C', strike:6400, qty:1, entry:54.8, date:'2026-11-23', time:'13:27:14'},
     {side:'long',  cp:'C', strike:6600, qty:1, entry:79.8, date:'2026-11-27', time:'14:05:52'},
-    {side:'long',  cp:'C', strike:6700, qty:1, entry:65.2, date:'2026-11-30', time:'14:47:59'},
   ]
 };
 /** 已平仓记录（开仓以来累计；后续平仓只追加，不改历史） 时间=北京时间 */
@@ -257,6 +255,8 @@ const CLOSED=[
   {date:'2026-11-20', time:'', code:'MO2611-C-5700', side:'long',  cp:'C', strike:5700, qty:1, entry:88.0, exit:29.2, note:'开仓价88，到期日平仓，时间未记'},
   {date:'2026-12-01', time:'14:33:20', code:'MO2612-P-5600', side:'short', cp:'P', strike:5600, qty:1, entry:206.0, exit:31.8, note:'11-23 13:26:27 卖开'},
   {date:'2026-12-01', time:'14:33:22', code:'MO2612-P-5700', side:'long',  cp:'P', strike:5700, qty:1, entry:44.0, exit:43.0, note:'12-01 14:26:17 买开'},
+  {date:'2026-12-07', time:'', code:'MO2612-C-6300', side:'short', cp:'C', strike:6300, qty:1, entry:180.8, exit:46.0, note:'11-30 14:47:46 卖开，平仓时间未记'},
+  {date:'2026-12-07', time:'', code:'MO2612-C-6700', side:'long',  cp:'C', strike:6700, qty:1, entry:65.2, exit:12.4, note:'11-30 14:47:59 买开，平仓时间未记'},
 ];
 /** 每个交易日收盘追加一条。cumPnL=当日已实现 + 当时持仓按 basis 盯市。页面取「今天之前最近一条」作为昨日收盘。 */
 const DAILY_SNAPSHOTS=[
@@ -814,7 +814,7 @@ function renderPos(){
     <div class="row"><span>较昨收变动</span><strong class="${chgCls}">${chgTxt}</strong></div>
     <div class="row"><span>手续费（估）</span><span>≈ ${yen(feesEst)}（${POSITION.feePerLeg}/张 · 剩余开仓 ${openQty} + 已平开仓及平仓 ${closedQty*2}）</span></div>
     <div class="row"><span>IM${posMonthCode()} 最新</span><strong>${fmt(im.last,1)}</strong></div>
-    <div class="note">现价全部平掉约需支付 ${liveOk?yen(liveCredit*POSITION.mult):'—'}；到期若落在最大盈利区（约 6000–6100；短 P6100 与短 C6000 重叠，此区间始终合计实值 100 点，无法全虚值），剩余腿总盈亏约为开仓净收再减 100 点，计入已实现后约 ${yen((credit-100)*POSITION.mult+realized)}（未扣费）。较昨收 = 当前合计 − 昨日收盘累计（按该日快照口径，未扣费；11-24 / 11-27 / 11-30 / 12-01 新增或平仓从当日开仓/平仓计入变动，不改昨收基准）。MO2612 现余十腿：12-01 已买平 P5600（206→31.8，+17,420 元）、卖平 P5700（44→43，−100 元），本期已实现 +17,320 元；剩余开仓净收 482.2 点。Put 侧不再是完整价差：剩余买 P5200 / 买 P5500 / 卖 P5900 / 卖 P6100（P5500/P5900 仍为 400 点价差；短 P6100 的原保护腿 P5700 已平，长 P5200 原为 P5600 的保护腿现为裸多；下行在 5200 以下由长 P5200 对冲短 P6100，Put 侧合计最大实值亏损 1300 点）。Call 侧仍为三段各 400 点价差（C6000/C6400、C6200/C6600、C6300/C6700），上行最大实值亏损 1200 点。到期曲线示例：5200 约 ${yen(payoffAt(5200))}，5500 约 ${yen(payoffAt(5500))}，5900 约 ${yen(payoffAt(5900))}，6000 约 ${yen(payoffAt(6000))}，6100 约 ${yen(payoffAt(6100))}，6200 约 ${yen(payoffAt(6200))}，6300 约 ${yen(payoffAt(6300))}，6400 约 ${yen(payoffAt(6400))}，6600 约 ${yen(payoffAt(6600))}，6700 约 ${yen(payoffAt(6700))}。保证金未实时估算。</div>
+    <div class="note">现价全部平掉约需支付 ${liveOk?yen(liveCredit*POSITION.mult):'—'}；到期若落在最大盈利区（约 6000–6100；短 P6100 与短 C6000 重叠，此区间始终合计实值 100 点，无法全虚值），剩余腿总盈亏约为开仓净收再减 100 点，计入已实现后约 ${yen((credit-100)*POSITION.mult+realized)}（未扣费）。较昨收 = 当前合计 − 昨日收盘累计（按该日快照口径，未扣费；11-24 / 11-27 / 11-30 / 12-01 / 12-07 新增或平仓从当日开仓/平仓计入变动，不改昨收基准）。MO2612 现余八腿：12-01 已买平 P5600（206→31.8，+17,420 元）、卖平 P5700（44→43，−100 元），12-07 已买平 C6300（180.8→46.0，+13,480 元）、卖平 C6700（65.2→12.4，−5,280 元），本期已实现 +25,520 元；剩余开仓净收 366.6 点。Put 侧不再是完整价差：剩余买 P5200 / 买 P5500 / 卖 P5900 / 卖 P6100（P5500/P5900 仍为 400 点价差；短 P6100 的原保护腿 P5700 已平，长 P5200 原为 P5600 的保护腿现为裸多；下行在 5200 以下由长 P5200 对冲短 P6100，Put 侧合计最大实值亏损 1300 点）。Call 侧现为两段各 400 点价差（C6000/C6400、C6200/C6600；原 C6300/C6700 已于 12-07 平仓），上行最大实值亏损 800 点。到期曲线示例：5200 约 ${yen(payoffAt(5200))}，5500 约 ${yen(payoffAt(5500))}，5900 约 ${yen(payoffAt(5900))}，6000 约 ${yen(payoffAt(6000))}，6100 约 ${yen(payoffAt(6100))}，6200 约 ${yen(payoffAt(6200))}，6300 约 ${yen(payoffAt(6300))}，6400 约 ${yen(payoffAt(6400))}，6600 约 ${yen(payoffAt(6600))}，6700 约 ${yen(payoffAt(6700))}。保证金未实时估算。</div>
     ${missing.length?`<div class="note warn">缺行情行权价：${missing.join(', ')}（该腿 MTM 暂缺）</div>`:''}`;
   document.getElementById('posLegs').innerHTML=`
     <div class="k">剩余分腿盯市（优先最新价，否则买卖中价；最新价×手数计入净权利金）</div>
@@ -826,7 +826,7 @@ function renderPos(){
     <div class="row"><span>累计已实现</span><strong class="${realized>=0?'win':'loss'}">${yen(realized)}</strong></div>
     <div class="row"><span>合计（已实现+浮动）</span><strong class="${total>=0?'win':'loss'}">${yen(total)}</strong></div>`;
   document.getElementById('posChart').innerHTML=buildPayoffSvg(im.last||6500);
-  document.getElementById('posChartNote').textContent=`横轴标的（估）5000–7000；纵轴到期盈亏（¥，含剩余腿开仓权利金 + 已实现平仓盈亏，未扣手续费）。橙色竖线=参考 IM 最新。灰色虚线=合计盈亏平衡（含往期已实现）；绿色虚线=本期盈亏平衡（本期已实现+剩余腿到期盈亏，不含往期）。Put 侧剩余：P5200 多、P5500 多、P5900 空、P6100 空（P5600 / P5700 已于 12-01 平仓）；Call 侧三段价差：C6000 空 / C6400 多，C6200 空 / C6600 多，以及 C6300 空 / C6700 多。下行 Put 最大实值 1300 点封顶，上行三段合计 1200 点封顶（均扣剩余开仓净收）；因短 P6100 与短 C6000 重叠 100 点，最大盈利区约在 6000–6100。`;
+  document.getElementById('posChartNote').textContent=`横轴标的（估）5000–7000；纵轴到期盈亏（¥，含剩余腿开仓权利金 + 已实现平仓盈亏，未扣手续费）。橙色竖线=参考 IM 最新。灰色虚线=合计盈亏平衡（含往期已实现）；绿色虚线=本期盈亏平衡（本期已实现+剩余腿到期盈亏，不含往期）。Put 侧剩余：P5200 多、P5500 多、P5900 空、P6100 空（P5600 / P5700 已于 12-01 平仓）；Call 侧两段价差：C6000 空 / C6400 多，C6200 空 / C6600 多（C6300 / C6700 已于 12-07 平仓）。下行 Put 最大实值 1300 点封顶，上行两段合计 800 点封顶（均扣剩余开仓净收）；因短 P6100 与短 C6000 重叠 100 点，最大盈利区约在 6000–6100。`;
 }
 function priorRealized(){
   return realizedTotal() - realizedForMonth(posMonthCode());
@@ -927,7 +927,7 @@ async function pullQuotes(){
   renderStrat(); renderBasis(); renderPos();
 }
 
-const APP_VER='202612071404';
+const APP_VER='202612081147';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
