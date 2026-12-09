@@ -228,7 +228,7 @@ const GROUPS=[
 /** 现有持仓（剩余腿成交价，勿改） MO2612 */
 const POSITION={
   code:'MO2612', exp:'2026-12-18', mult:100, feePerLeg:16.5,
-  // 开仓时间均为北京时间。12-01 已买平 P5600、卖平 P5700；12-07 已买平 C6300、卖平 C6700；12-09 卖开 P6000、买开 P5600、卖开 C6400（新增空头腿，原多 C6400 @54.8 保留）；其余为未平仓腿（含 12-01 仍持有的短 P6100）。
+  // 开仓时间均为北京时间。12-01 已买平 P5600、卖平 P5700；12-07 已买平 C6300、卖平 C6700；12-09 卖开 P6000、买开 P5600、卖开 C6400；12-09 C6400 多空两手均按 39 平仓（时间未提供）；其余为未平仓腿（含 12-01 仍持有的短 P6100）。
   legs:[
     {side:'long',  cp:'P', strike:5200, qty:1, entry:99.8, date:'2026-11-23', time:'13:20:22'},
     {side:'long',  cp:'P', strike:5500, qty:1, entry:90.6, date:'2026-11-24', time:'10:17:11'},
@@ -236,11 +236,9 @@ const POSITION={
     {side:'short', cp:'C', strike:6000, qty:1, entry:139.6, date:'2026-11-23', time:'13:21:15'},
     {side:'short', cp:'P', strike:6100, qty:1, entry:156.0, date:'2026-12-01', time:'14:25:42'},
     {side:'short', cp:'C', strike:6200, qty:1, entry:161.0, date:'2026-11-27', time:'14:03:33'},
-    {side:'long',  cp:'C', strike:6400, qty:1, entry:54.8, date:'2026-11-23', time:'13:27:14'},
     {side:'long',  cp:'C', strike:6600, qty:1, entry:79.8, date:'2026-11-27', time:'14:05:52'},
-    // 2026-12-09 新开三腿（北京时间）：卖开 P6000 + 买开 P5600 为 400 点认沽信用价差；卖开 C6400 为新增空头腿，与原多 C6400 @54.8 分开记，不冲抵。
+    // 2026-12-09 新开三腿（北京时间）：卖开 P6000 + 买开 P5600 为 400 点认沽信用价差；同日卖开的 C6400 已与原多 C6400 均按 39 平仓。
     {side:'long',  cp:'P', strike:5600, qty:1, entry:22.2, date:'2026-12-09', time:'09:52:38'},
-    {side:'short', cp:'C', strike:6400, qty:1, entry:49.8, date:'2026-12-09', time:'09:52:05'},
     {side:'short', cp:'P', strike:6000, qty:1, entry:102.2, date:'2026-12-09', time:'10:24:57'},
   ]
 };
@@ -261,6 +259,8 @@ const CLOSED=[
   {date:'2026-12-01', time:'14:33:22', code:'MO2612-P-5700', side:'long',  cp:'P', strike:5700, qty:1, entry:44.0, exit:43.0, note:'12-01 14:26:17 买开'},
   {date:'2026-12-07', time:'', code:'MO2612-C-6300', side:'short', cp:'C', strike:6300, qty:1, entry:180.8, exit:46.0, note:'11-30 14:47:46 卖开，平仓时间未记'},
   {date:'2026-12-07', time:'', code:'MO2612-C-6700', side:'long',  cp:'C', strike:6700, qty:1, entry:65.2, exit:12.4, note:'11-30 14:47:59 买开，平仓时间未记'},
+  {date:'2026-12-09', time:'', code:'MO2612-C-6400', side:'long',  cp:'C', strike:6400, qty:1, entry:54.8, exit:39.0, note:'11-23 13:27:14 买开，卖平，平仓时间未提供'},
+  {date:'2026-12-09', time:'', code:'MO2612-C-6400', side:'short', cp:'C', strike:6400, qty:1, entry:49.8, exit:39.0, note:'12-09 09:52:05 卖开，买平，平仓时间未提供'},
 ];
 /** 每个交易日收盘追加一条。cumPnL=当日已实现 + 当时持仓按 basis 盯市。页面取「今天之前最近一条」作为昨日收盘。 */
 const DAILY_SNAPSHOTS=[
@@ -818,7 +818,7 @@ function renderPos(){
     <div class="row"><span>较昨收变动</span><strong class="${chgCls}">${chgTxt}</strong></div>
     <div class="row"><span>手续费（估）</span><span>≈ ${yen(feesEst)}（${POSITION.feePerLeg}/张 · 剩余开仓 ${openQty} + 已平开仓及平仓 ${closedQty*2}）</span></div>
     <div class="row"><span>IM${posMonthCode()} 最新</span><strong>${fmt(im.last,1)}</strong></div>
-    <div class="note">现价全部平掉约需支付 ${liveOk?yen(liveCredit*POSITION.mult):'—'}；到期若落在最大盈利区（约 6000–6100；短 P6100 与短 C6000 重叠，此区间始终合计实值 100 点，无法全虚值），剩余腿总盈亏约为开仓净收再减 100 点，计入已实现后约 ${yen((credit-100)*POSITION.mult+realized)}（未扣费）。较昨收 = 当前合计 − 昨日收盘累计（按该日快照口径，未扣费；11-24 / 11-27 / 11-30 / 12-01 / 12-07 / 12-09 新增或平仓从当日开仓/平仓计入变动，不改昨收基准）。MO2612 现余十一腿（12-09 新卖开 P6000 @102.2、买开 P5600 @22.2、卖开 C6400 @49.8，原多 C6400 @54.8 保留，两者分开记）：12-01 已买平 P5600（206→31.8，+17,420 元）、卖平 P5700（44→43，−100 元），12-07 已买平 C6300（180.8→46.0，+13,480 元）、卖平 C6700（65.2→12.4，−5,280 元），本期已实现 +25,520 元；剩余开仓净收 496.4 点。Put 侧：买 P5200 / 买 P5500 / 买 P5600 / 卖 P5900 / 卖 P6000 / 卖 P6100（P5500/P5900、P5600/P6000 各为 400 点价差；短 P6100 的原保护腿 P5700 已平，长 P5200 为裸多）。下行在 5200 以下净斜率仍为 0，Put 侧合计最大实值亏损由 1300 点变为 1700 点。Call 侧原为两段各 400 点价差（C6000/C6400 多、C6200/C6600；原 C6300/C6700 已于 12-07 平仓），12-09 卖开 C6400 后 C6400 多空相抵，Call 侧净为卖 C6000 + 卖 C6200 + 买 C6600，6600 以上净斜率 −1，上行不再封顶。到期曲线示例：5200 约 ${yen(payoffAt(5200))}，5500 约 ${yen(payoffAt(5500))}，5900 约 ${yen(payoffAt(5900))}，6000 约 ${yen(payoffAt(6000))}，6100 约 ${yen(payoffAt(6100))}，6200 约 ${yen(payoffAt(6200))}，6300 约 ${yen(payoffAt(6300))}，6400 约 ${yen(payoffAt(6400))}，6600 约 ${yen(payoffAt(6600))}，6700 约 ${yen(payoffAt(6700))}。保证金未实时估算。</div>
+    <div class="note">现价全部平掉约需支付 ${liveOk?yen(liveCredit*POSITION.mult):'—'}；到期若落在最大盈利区（约 6000–6100；短 P6100 与短 C6000 重叠，此区间始终合计实值 100 点，无法全虚值），剩余腿总盈亏约为开仓净收再减 100 点，计入已实现后约 ${yen((credit-100)*POSITION.mult+realized)}（未扣费）。较昨收 = 当前合计 − 昨日收盘累计（按该日快照口径，未扣费；11-24 / 11-27 / 11-30 / 12-01 / 12-07 / 12-09 新增或平仓从当日开仓/平仓计入变动，不改昨收基准）。MO2612 现余九腿（12-09 新卖开 P6000 @102.2、买开 P5600 @22.2）：12-01 已买平 P5600（206→31.8，+17,420 元）、卖平 P5700（44→43，−100 元），12-07 已买平 C6300（180.8→46.0，+13,480 元）、卖平 C6700（65.2→12.4，−5,280 元），12-09 卖平 C6400 多（54.8→39，−1,580 元）、买平 C6400 空（49.8→39，+1,080 元），本期已实现 +25,020 元；剩余开仓净收 501.4 点。Put 侧：买 P5200 / 买 P5500 / 买 P5600 / 卖 P5900 / 卖 P6000 / 卖 P6100（P5500/P5900、P5600/P6000 各为 400 点价差；短 P6100 的原保护腿 P5700 已平，长 P5200 为裸多）。下行在 5200 以下净斜率仍为 0，Put 侧合计最大实值亏损由 1300 点变为 1700 点。Call 侧：卖 C6000 / 卖 C6200 / 买 C6600（原 C6300/C6700 已于 12-07 平仓；C6400 多空两手已于 12-09 均按 39 平仓），C6200/C6600 为 400 点价差，短 C6000 无 400 点保护腿；6600 以上净斜率 −1，上行不封顶。到期曲线示例：5200 约 ${yen(payoffAt(5200))}，5500 约 ${yen(payoffAt(5500))}，5900 约 ${yen(payoffAt(5900))}，6000 约 ${yen(payoffAt(6000))}，6100 约 ${yen(payoffAt(6100))}，6200 约 ${yen(payoffAt(6200))}，6300 约 ${yen(payoffAt(6300))}，6400 约 ${yen(payoffAt(6400))}，6600 约 ${yen(payoffAt(6600))}，6700 约 ${yen(payoffAt(6700))}。保证金未实时估算。</div>
     ${missing.length?`<div class="note warn">缺行情行权价：${missing.join(', ')}（该腿 MTM 暂缺）</div>`:''}`;
   document.getElementById('posLegs').innerHTML=`
     <div class="k">剩余分腿盯市（优先最新价，否则买卖中价；最新价×手数计入净权利金）</div>
@@ -931,7 +931,7 @@ async function pullQuotes(){
   renderStrat(); renderBasis(); renderPos();
 }
 
-const APP_VER='202612091027';
+const APP_VER='202612091122';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
