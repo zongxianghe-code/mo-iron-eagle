@@ -37,6 +37,21 @@ Last stdout line (machine readable), always starts with SIDE_ALERT:
   SIDE_ALERT new=<id,id|none> met=<id,id|none> asOf=<quotes asOf, spaces as _> thr=80% <id>=<pct%|na|missing> ... leftover=<P6100,P5200|none>
 new != none  <=>  「新触发，需要提醒」 (alert once per id listed in new).
 Exit code is 0 either way (use stdout).
+
+Put-side stop-loss (PUT pairs only; call pairs and leftover legs never get a stop):
+  max_loss = width x mult x qty - credit;  stop_trigger = -PUT_STOP x max_loss (negative).
+  A pair is stop_hit when floating <= stop_trigger. max_loss <= 0 or credit <= 0 -> 'na'
+  (never alerts); missing marks -> 'missing' (never alerts, stop state untouched).
+  Stop state is kept separately under "stop" in side_alert_state.json, keyed by the same
+  pair signature, so a change of legs, entries or qty resets it.
+  NEW stop alert: pair is stop_hit AND was not already stop-alerted for this signature.
+  Re-arm: loss_ratio (= max(0, -floating) / max_loss) falls below PUT_STOP_REARM (55%),
+  or the pair's legs change. A disappeared pair is dropped from stop state.
+Extra stdout line, printed AFTER the SIDE_ALERT line (put pairs only):
+  STOP_ALERT new=<id,id|none> hit=<id,id|none> thr=60% <id>=<lossratio%|na|missing> ...
+new != none  <=>  new put stop-loss trigger, alert once per id listed in new.
+side_alert.json gets a per-put-pair "stop" section:
+  {max_loss, stop_trigger, loss_ratio, stop_hit, state}.
 """
 from __future__ import annotations
 import argparse, hashlib, json, sys
@@ -52,6 +67,8 @@ TZ = ZoneInfo("Asia/Shanghai")
 SIDE_TP = 0.80   # keep equal to `const SIDE_TP` in index.html
 SIDE_TP_WIDTH = 400
 HYST = 0.05      # re-arm once pct < SIDE_TP - HYST (75% when threshold is 80%)
+PUT_STOP = 0.60        # put pair stop when floating <= -PUT_STOP x max_loss
+PUT_STOP_REARM = 0.55  # re-arm the put stop once loss_ratio < 55%
 EPS = 1e-9
 
 
@@ -203,6 +220,86 @@ def pair_status(page: dict, quotes: dict) -> tuple[dict, list]:
     return out, leftover
 
 
+def _is_put(pid: str) -> bool:
+    return pid.startswith("P")
+
+
+def add_put_stops(pairs: dict, mult: float = 100) -> None:
+    """Attach a "stop" dict to every PUT pair (in place). Calls get none."""
+    for pid, st in pairs.items():
+        if not _is_put(pid):
+            continue
+        max_loss = SIDE_TP_WIDTH * mult * st["qty"] - st["credit"]
+        info = {"max_loss": round(max_loss, 2), "stop_trigger": None,
+                "loss_ratio": None, "stop_hit": False, "state": "na"}
+        if st["credit"] > 0 and max_loss > 0:
+            info["stop_trigger"] = round(-PUT_STOP * max_loss, 2)
+            if st["state"] == "missing" or st["floating"] is None:
+                info["state"] = "missing"
+            else:
+                f = st["floating"]
+                info.update(
+                    state="ok",
+                    loss_ratio=round(max(0.0, -f) / max_loss, 6),
+                    stop_hit=f <= -PUT_STOP * max_loss + EPS,
+                )
+        st["stop"] = info
+
+
+def load_stop_state(path: Path) -> dict:
+    """Load the separate put-stop block {threshold, rearm, pairs} from the state file."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except Exception:  # noqa: BLE001
+        raw = {}
+    blk = raw.get("stop") if isinstance(raw, dict) else None
+    if not isinstance(blk, dict):
+        return {"threshold": None, "pairs": {}}
+    return {"threshold": blk.get("threshold"),
+            "pairs": blk.get("pairs") if isinstance(blk.get("pairs"), dict) else {}}
+
+
+def apply_stop_state(pairs: dict, stop_state: dict, now_s: str) -> tuple[list, dict]:
+    """Return (newly_stop_hit_put_ids, stop block for the state file)."""
+    prev_all = dict(stop_state.get("pairs") or {})
+    if stop_state.get("threshold") not in (None, PUT_STOP):
+        for k, v in list(prev_all.items()):
+            if isinstance(v, dict):
+                prev_all[k] = {**v, "alerted": False, "alertedAt": None, "lossRatioAtAlert": None}
+    new, ns = [], {}
+    for name, st in pairs.items():
+        if not _is_put(name) or "stop" not in st:
+            continue
+        info = st["stop"]
+        prev = prev_all.get(name) or {}
+        rec = {
+            "sig": st["sig"],
+            "alerted": bool(prev.get("alerted")),
+            "alertedAt": prev.get("alertedAt"),
+            "lossRatioAtAlert": prev.get("lossRatioAtAlert"),
+        }
+        if prev.get("sig") != st["sig"]:
+            rec.update(alerted=False, alertedAt=None, lossRatioAtAlert=None)
+        if info["state"] == "na":
+            rec.update(alerted=False, alertedAt=None, lossRatioAtAlert=None)
+        elif info["state"] == "ok":
+            if info["stop_hit"] and not rec["alerted"]:
+                rec.update(alerted=True, alertedAt=now_s, lossRatioAtAlert=info["loss_ratio"])
+                new.append(name)
+            elif (rec["alerted"] and info["loss_ratio"] is not None
+                  and info["loss_ratio"] < PUT_STOP_REARM - EPS):
+                rec.update(alerted=False, alertedAt=None, lossRatioAtAlert=None)
+        ns[name] = rec
+    return new, {"threshold": PUT_STOP, "rearm": PUT_STOP_REARM, "pairs": ns}
+
+
+def fmt_loss(st: dict) -> str:
+    info = st.get("stop") or {}
+    if info.get("state") in ("na", "missing") or info.get("loss_ratio") is None:
+        return info.get("state") or "na"
+    return f"{info['loss_ratio'] * 100:.1f}%"
+
+
 def load_state(path: Path) -> dict:
     """Load {threshold, hysteresis, pairs}. Accepts the older flat {pair_id: rec} file."""
     try:
@@ -279,8 +376,12 @@ def main() -> int:
     pairs, leftover = pair_status(page, quotes)
     sp = Path(a.state)
     state = load_state(sp)
+    stop_prev = load_stop_state(sp)
+    add_put_stops(pairs, page["POSITION"].get("mult") or 100)
     now_s = datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")
     new, ns = apply_state(pairs, state, now_s)
+    stop_new, stop_ns = apply_stop_state(pairs, stop_prev, now_s)
+    ns["stop"] = stop_ns
     met = [pid for pid, st in pairs.items() if st["met"]]
     as_of = quotes.get("asOf") or ""
     payload = {
@@ -298,6 +399,13 @@ def main() -> int:
         },
         "leftover": leftover,
     }
+    payload["putStop"] = {"threshold": PUT_STOP, "rearm": PUT_STOP_REARM, "new": stop_new}
+    for pid, st in pairs.items():
+        if _is_put(pid) and "stop" in st:
+            payload["pairs"][pid]["stop"] = {
+                k: st["stop"][k] for k in ("max_loss", "stop_trigger", "loss_ratio", "stop_hit")
+            }
+            payload["pairs"][pid]["stop"]["state"] = st["stop"]["state"]
     if not a.dry_run:
         Path(a.out).write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
         sp.write_text(json.dumps(ns, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -306,6 +414,11 @@ def main() -> int:
     left_ids = [x["id"] for x in leftover]
     extra = (("%s " % pct_parts) if pct_parts else "") + f"leftover={j(left_ids)}"
     print(f"SIDE_ALERT new={j(new)} met={j(met)} asOf={as_of.replace(' ', '_')} thr={SIDE_TP * 100:.0f}% {extra}")
+    puts = {pid: st for pid, st in pairs.items() if _is_put(pid)}
+    stop_hit = [pid for pid, st in puts.items() if st["stop"]["stop_hit"]]
+    loss_parts = " ".join(f"{pid}={fmt_loss(st)}" for pid, st in puts.items())
+    print(f"STOP_ALERT new={j(stop_new)} hit={j(stop_hit)} thr={PUT_STOP * 100:.0f}%"
+          + (f" {loss_parts}" if loss_parts else ""))
     return 0
 
 
