@@ -155,9 +155,9 @@ def quote_symbols(now: datetime | None = None) -> list[str]:
     """Index + IM/IC futures for the official 4 listed months (plus the open position month if needed)."""
     now = now or datetime.now(TZ)
     months = listed_month_codes(now)
-    pos = position_month()
-    if pos and pos not in months:
-        months = [*months, pos]
+    for pos in held_months():
+        if pos not in months:
+            months = [*months, pos]
     out = list(INDEX_SYMBOLS)
     for pref in ("IM", "IC"):
         for m in months:
@@ -262,18 +262,48 @@ def position_month() -> str | None:
         return None
 
 
+def extra_positions() -> list[dict]:
+    """Other held months from index.html EXTRA_POSITIONS (books with open legs)."""
+    try:
+        import snapshot_close
+        return snapshot_close.load_extra_positions()
+    except Exception as e:  # noqa: BLE001
+        print(f"extra_positions: {e}")
+        return []
+
+
+def held_months() -> list[str]:
+    """All held option months: POSITION month first, then EXTRA_POSITIONS months."""
+    out = []
+    m = position_month()
+    if m:
+        out.append(m)
+    for b in extra_positions():
+        mm = re.search(r"(\d{4})", b.get("code") or "")
+        if mm and b.get("legs") and mm.group(1) not in out:
+            out.append(mm.group(1))
+    return out
+
+
 def position_strikes_for(month: str | None) -> list[int]:
-    """Open-position strikes when `month` is the held contract month."""
+    """Open-position strikes held in contract `month` (POSITION or EXTRA_POSITIONS)."""
     if not month:
         return []
     try:
         import snapshot_close
         pos = snapshot_close.load_page_data()["POSITION"]
         held = position_month()
-        if not held or held != month or not pos.get("legs"):
+        legs = []
+        if held and held == month and pos.get("legs"):
+            legs += list(pos["legs"])
+        for b in extra_positions():
+            mm = re.search(r"(\d{4})", b.get("code") or "")
+            if mm and mm.group(1) == month:
+                legs += list(b.get("legs") or [])
+        if not legs:
             return []
         out = []
-        for leg in pos["legs"]:
+        for leg in legs:
             try:
                 k = int(leg.get("strike") or 0)
             except (TypeError, ValueError):
@@ -297,6 +327,22 @@ def fetch_pos_block() -> dict:
     atm = int(round(last / 100.0) * 100) if last else 0
     chain = fetch_chain(month, atm or 5700, extra_strikes=position_strikes_for(month))
     return {"posMonth": month, "posIm": pos_im, "posAtm": atm or None, "posChain": chain}
+
+
+def fetch_pos_books() -> dict:
+    """posBooks: {month: {im, atm, chain}} for every EXTRA_POSITIONS month other than posMonth."""
+    primary = position_month()
+    books: dict = {}
+    for month in held_months():
+        if month == primary:
+            continue
+        m1 = parse_map(fetch(f"nf_IM{month}"))
+        im = parse_fut(m1[f"nf_IM{month}"]) if m1.get(f"nf_IM{month}") else None
+        last = (im and im.get("last")) or 0
+        atm = int(round(last / 100.0) * 100) if last else 0
+        books[month] = {"im": im, "atm": atm or None,
+                        "chain": fetch_chain(month, atm or 5700, extra_strikes=position_strikes_for(month))}
+    return {"posBooks": books} if books else {}
 
 
 def attach_pos_block(quotes: dict) -> bool:
@@ -456,6 +502,7 @@ def main() -> None:
         "ivHist": iv_hist,
         "hv": hv,
         **fetch_pos_block(),
+        **fetch_pos_books(),
         "basis": {
             "idx": {
                 "s_sh000852": parse_idx(m1["s_sh000852"]) if m1.get("s_sh000852") else None,

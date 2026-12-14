@@ -115,6 +115,7 @@ svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius
 <section class="panel" id="panelPos">
   <div class="card" id="posSummary"></div>
   <div class="card" id="posLegs"></div>
+  <div class="card" id="posExtra"></div>
   <div class="card" id="posClosed"></div>
   <div class="card">
     <h2>到期收益曲线（¥）</h2>
@@ -240,6 +241,16 @@ const POSITION={
     {side:'short', cp:'P', strike:6000, qty:1, entry:102.2, date:'2026-12-09', time:'10:24:57'},
   ]
 };
+/** 其他到期月的持仓（与 POSITION 分开记；按各自月份的行情盯市；配对只在同一月份内做） */
+const EXTRA_POSITIONS=[
+  {code:'MO2701', exp:'2027-01-15', mult:100, feePerLeg:16.5,
+   // 2026-12-14 新开（北京时间，券商截图原样记录）：卖开 C6100 @238、买开 P5600 @71.8、卖开 C6500 @87.8。C6500 为卖开。
+   legs:[
+    {side:'short', cp:'C', strike:6100, qty:1, entry:238.0, date:'2026-12-14', time:'14:48:14'},
+    {side:'long',  cp:'P', strike:5600, qty:1, entry:71.8, date:'2026-12-14', time:'14:50:30'},
+    {side:'short', cp:'C', strike:6500, qty:1, entry:87.8, date:'2026-12-14', time:'14:50:41'},
+  ]},
+];
 /** 已平仓记录（开仓以来累计；后续平仓只追加，不改历史） 时间=北京时间 */
 const CLOSED=[
   {date:'2026-11-12', time:'10:04:14', code:'MO2611-P-6000', side:'long', cp:'P', strike:6000, qty:1, entry:49.2, exit:5.2},
@@ -729,7 +740,8 @@ function renderSideTp(){
     leftHtml=`<div class="sidebox"><div class="k">未配对（行权价相差不是 400，无本组净收，不按 ${thr}% 提醒）</div>${rows}</div>`;
   }
   el.innerHTML=`<h2>单边止盈提醒（${thr}%）</h2>${boxes||'<div class="note">没有相差 400 的空+多组合</div>'}${leftHtml}
-    <div class="tiny">每组＝同一类型、相差 ${SIDE_TP_WIDTH} 点的一空一多（Put 空头行权价比多头高 400，Call 多头比空头高 400）。浮动＝（卖腿开仓价−最新价 + 买腿最新价−开仓价）×手数×${POSITION.mult}，未扣手续费；用最新价（无则买卖中价）。达到后只是提醒，是否平仓你自己定。</div>`;
+    <div class="tiny">${POSITION.code}：每组＝同一类型、相差 ${SIDE_TP_WIDTH} 点的一空一多（Put 空头行权价比多头高 400，Call 多头比空头高 400）。浮动＝（卖腿开仓价−最新价 + 买腿最新价−开仓价）×手数×${POSITION.mult}，未扣手续费；用最新价（无则买卖中价）。达到后只是提醒，是否平仓你自己定。</div>`;
+  renderExtraSideTp();
 }
 function codeMonth(code){
   const m=String(code||'').match(/^(?:MO|IM)(\d{4})/);
@@ -829,6 +841,7 @@ function renderPos(){
     ${closedRows.join('')||'<div class="note">暂无平仓</div>'}
     <div class="row"><span>累计已实现</span><strong class="${realized>=0?'win':'loss'}">${yen(realized)}</strong></div>
     <div class="row"><span>合计（已实现+浮动）</span><strong class="${total>=0?'win':'loss'}">${yen(total)}</strong></div>`;
+  renderExtraPositions();
   document.getElementById('posChart').innerHTML=buildPayoffSvg(im.last||6500);
   document.getElementById('posChartNote').textContent=`横轴标的（估）5000–7000；纵轴到期盈亏（¥，含剩余腿开仓权利金 + 已实现平仓盈亏，未扣手续费）。橙色竖线=参考 IM 最新。灰色虚线=合计盈亏平衡（含往期已实现）；绿色虚线=本期盈亏平衡（本期已实现+剩余腿到期盈亏，不含往期）。Put 侧剩余：P5200 多、P5600 多、P6000 空、P6100 空（原短 P5600 / P5700 已于 12-01 平仓；P5500 多 / P5900 空 已于 12-10 平仓），P5600/P6000 为 400 点价差；Call 侧：C6000 空、C6200 空、C6600 多（C6300 / C6700 已于 12-07 平仓；C6400 多空两手已于 12-09 平仓），C6200/C6600 为 400 点价差。下行 Put 最大实值 1300 点封顶（均扣剩余开仓净收），上行 6600 以上净斜率 −1，不封顶；因短 P6100 与短 C6000 重叠 100 点，最大盈利区约在 6000–6100。`;
 }
@@ -917,6 +930,9 @@ async function pullQuotes(){
     posChain:d.posChain||null
   };
   snap.hv=d.hv||null;
+  snap.posBooks=(d.posBooks&&typeof d.posBooks==='object')?d.posBooks:null;
+  snap.signalMonth=d.signalMonth||null;
+  snap.signalChainRaw=d.signalChain||null;
   if(d.signalMonth && d.signalChain && d.signalIm){
     snap.sig={month:d.signalMonth,exp:d.signalExp||expOf(d.signalMonth),im:d.signalIm,atm:d.signalAtm||snap.atm,iv:(d.signalIv!=null?d.signalIv:snap.iv),
       chain:d.signalChain,hist:Array.isArray(d.ivHist)?d.ivHist:[],near:d.nearMonth||d.signalMonth,nearDays:(d.nearDaysLeft!=null?d.nearDaysLeft:null),switched:!!d.signalSwitched};
@@ -931,7 +947,124 @@ async function pullQuotes(){
   renderStrat(); renderBasis(); renderPos();
 }
 
-const APP_VER='202612101115';
+/** 其他月份持仓的行情：quotes.json posBooks[月]（update_quotes.py 写入）；否则同月的 posChain / 近月 chain / 信号月 signalChain */
+function extraChainOf(month){
+  const b=snap.posBooks&&snap.posBooks[month];
+  if(b&&b.chain&&Object.keys(b.chain).length) return b.chain;
+  if(snap.posMonth===month&&snap.posChain) return snap.posChain;
+  if(snap.near===month&&snap.chain) return snap.chain;
+  if(snap.signalMonth===month&&snap.signalChainRaw) return snap.signalChainRaw;
+  if(snap.sig&&snap.sig.month===month&&snap.sig.chain) return snap.sig.chain;
+  return null;
+}
+function extraImOf(month){
+  const b=snap.posBooks&&snap.posBooks[month];
+  if(b&&b.im&&b.im.last!=null) return b.im;
+  const f=basisData&&basisData.fut&&basisData.fut['nf_IM'+month];
+  return f||null;
+}
+function extraOpt(month,cp,k){ const c=extraChainOf(month); return c?c[(cp==='P'?'P':'C')+k]||null : null; }
+/** 与 sideTpPairs 同一配对规则，但只在给定这一组（同一月份）的腿内配对 */
+function sideTpPairsOf(legs, getQ, mult){
+  const longAvail=legs.map((L,i)=>({L,i,left:L.qty||1})).filter(x=>x.L.side==='long');
+  const shorts=legs.map((L,i)=>({L,i})).filter(x=>x.L.side==='short')
+    .sort((a,b)=> (a.L.cp===b.L.cp?0:(a.L.cp==='P'?-1:1)) || a.L.strike-b.L.strike || a.i-b.i);
+  const map=new Map(); const leftover=[];
+  for(const s of shorts){
+    let left=s.L.qty||1; const want=targetLongStrike(s.L.cp,s.L.strike);
+    for(const t of longAvail){
+      if(left<=0) break;
+      if(t.L.cp!==s.L.cp || t.L.strike!==want || t.left<=0) continue;
+      const take=Math.min(left,t.left);
+      const id=pairIdOf(s.L.cp,s.L.strike,t.L.strike);
+      if(!map.has(id)) map.set(id,{id,cp:s.L.cp,kShort:s.L.strike,kLong:t.L.strike,shorts:[],longs:[]});
+      const P=map.get(id); P.shorts.push({leg:s.L,qty:take}); P.longs.push({leg:t.L,qty:take});
+      t.left-=take; left-=take;
+    }
+    if(left>0) leftover.push({leg:s.L,qty:left});
+  }
+  for(const t of longAvail){ if(t.left>0) leftover.push({leg:t.L,qty:t.left}); }
+  leftover.sort((a,b)=> (a.leg.cp===b.leg.cp?0:(a.leg.cp==='P'?-1:1)) || (a.leg.side===b.leg.side?0:(a.leg.side==='short'?-1:1)) || a.leg.strike-b.leg.strike);
+  const pairs=[...map.values()].sort((a,b)=> (a.cp===b.cp?0:(a.cp==='P'?-1:1)) || a.kShort-b.kShort);
+  for(const P of pairs){
+    P.name='空 '+P.cp+P.kShort+' + 多 '+P.cp+P.kLong;
+    let credit=0, floating=0; const missing=[];
+    const walk=(items,signShort)=>{ for(const it of items){ const L=it.leg,q=it.qty;
+      credit+=(signShort?1:-1)*L.entry*q; const mk=markOf(getQ(L.cp,L.strike));
+      if(mk==null){missing.push(L.cp+L.strike);continue;}
+      floating+=(signShort?(L.entry-mk):(mk-L.entry))*q; } };
+    walk(P.shorts,true); walk(P.longs,false);
+    P.creditPts=credit; P.creditYen=credit*mult; P.missing=[...new Set(missing)];
+    P.qty=P.shorts.reduce((a,it)=>a+it.qty,0);
+    if(!(credit>0)){ P.state='na'; P.met=false; }
+    else if(P.missing.length){ P.state='missing'; P.met=false; }
+    else { P.state='ok'; P.floatingPts=floating; P.floatingYen=floating*mult; P.pct=floating/credit;
+      P.targetYen=SIDE_TP*credit*mult; P.gapYen=P.targetYen-P.floatingYen; P.met=floating>=SIDE_TP*credit-1e-9; }
+  }
+  return {pairs, leftover};
+}
+function extraBooks(){ return (typeof EXTRA_POSITIONS!=='undefined'&&Array.isArray(EXTRA_POSITIONS))?EXTRA_POSITIONS.filter(B=>B&&B.legs&&B.legs.length):[]; }
+function extraBookStats(B){
+  const month=codeMonth(B.code), mult=B.mult||100;
+  let credit=0, mtm=0, liveCredit=0; const missing=[], rows=[];
+  for(const L of B.legs){
+    credit+=(L.side==='short'?1:-1)*L.entry*L.qty;
+    const mk=markOf(extraOpt(month,L.cp,L.strike));
+    let pnlYen=null;
+    if(mk!=null){ pnlYen=(L.side==='short'?(L.entry-mk):(mk-L.entry))*L.qty*mult; mtm+=pnlYen; liveCredit+=(L.side==='short'?1:-1)*mk*L.qty; }
+    else missing.push(L.cp+L.strike);
+    const cls=pnlYen==null?'':(pnlYen>=0?'win':'loss');
+    rows.push(`<div class="row"><span>${L.side==='short'?'卖':'买'} ${L.cp==='C'?'Call':'Put'} ${L.strike} ×${L.qty} <span class="tiny">${L.date||''} ${L.time||''}</span></span>
+      <span>开 ${L.entry.toFixed(1)} · ${mk!=null?`最新 ${mk.toFixed(1)}×${L.qty}=${(mk*L.qty).toFixed(1)}`:'最新 —'} · <strong class="${cls}">${pnlYen==null?'—':yen(pnlYen)}</strong></span></div>`);
+  }
+  const realized=realizedForMonth(month);
+  return {month,mult,credit,mtm,liveCredit,missing,rows,realized,ok:!missing.length};
+}
+function renderExtraPositions(){
+  const el=document.getElementById('posExtra'); if(!el) return;
+  const books=extraBooks();
+  if(!books.length){ el.style.display='none'; el.innerHTML=''; return; }
+  el.style.display='';
+  el.innerHTML=books.map(B=>{
+    const S=extraBookStats(B), im=extraImOf(S.month);
+    const qty=B.legs.reduce((a,L)=>a+L.qty,0);
+    return `<h2>现有持仓 · ${B.code}</h2>
+    <div class="row"><span>到期</span><strong>${B.exp||expOf(S.month)}</strong></div>
+    <div class="row"><span>剩余腿净权利金（最新）</span><strong>${S.ok?`${S.liveCredit.toFixed(1)} 点 ≈ ${yen(S.liveCredit*S.mult)}`:'—'}</strong></div>
+    <div class="row"><span>开仓净收权利金</span><strong class="${S.credit>=0?'win':'loss'}">${S.credit.toFixed(1)} 点 ≈ ${yen(S.credit*S.mult)}</strong></div>
+    <div class="row"><span>本期 ${B.code} 已实现</span><strong class="${S.realized>=0?'win':'loss'}">${yen(S.realized)}</strong></div>
+    <div class="row"><span>剩余腿浮动盈亏</span><strong class="${S.mtm>=0?'win':'loss'}">${S.ok?yen(S.mtm):'—'}</strong></div>
+    <div class="row"><span>本期 ${B.code} 盈亏（已实现+浮动）</span><strong class="${(S.realized+S.mtm)>=0?'win':'loss'}">${S.ok?yen(S.realized+S.mtm):'—'}</strong></div>
+    <div class="row"><span>手续费（估）</span><span>≈ ${yen(qty*(B.feePerLeg||16.5))}（${B.feePerLeg||16.5}/张 · 开仓 ${qty}）</span></div>
+    <div class="row"><span>IM${S.month} 最新</span><strong>${im?fmt(im.last,1):'—'}</strong></div>
+    <div class="k" style="margin-top:8px">分腿盯市（按 ${B.code} 自身月份行情）</div>
+    ${S.rows.join('')}
+    ${S.missing.length?`<div class="note warn">缺行情行权价：${S.missing.join(', ')}（该腿 MTM 暂缺）</div>`:''}
+    <div class="note">按券商成交原样记录：${B.legs.map(L=>`${L.side==='short'?'卖开':'买开'} ${L.cp}${L.strike} @${L.entry}（${L.time||'时间未记'}）`).join('、')}。本期 ${B.code} 盈亏不计入上方 ${POSITION.code} 的合计与较昨收。</div>`;
+  }).join('<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">');
+}
+function renderExtraSideTp(){
+  const el=document.getElementById('sideTpCard'); if(!el) return;
+  const thr=Math.round(SIDE_TP*100);
+  for(const B of extraBooks()){
+    const month=codeMonth(B.code), mult=B.mult||100;
+    const {pairs, leftover}=sideTpPairsOf(B.legs,(cp,k)=>extraOpt(month,cp,k),mult);
+    const boxes=pairs.map(P=>{
+      if(P.state!=='ok') return `<div class="sidebox"><div class="row"><span><strong>${P.name}</strong><span class="tiny"> · ${P.id}</span></span><span class="sidebadge">${P.state==='na'?'无净收，不适用':'行情缺失，暂不判断'}</span></div></div>`;
+      const pill=P.met?`<span class="sidebadge met">已达 ${thr}%，可考虑平掉这一组</span>`:`<span class="sidebadge">未达 ${thr}%</span>`;
+      return `<div class="sidebox"><div class="row"><span><strong>${P.name}</strong><span class="tiny"> · ${P.id}</span></span>${pill}</div>
+      <div class="row"><span>开仓净收（预计盈利）</span><strong>${P.creditPts.toFixed(1)} 点 ≈ ${yen(P.creditYen)}</strong></div>
+      <div class="row"><span>当前浮动</span><strong class="${P.floatingYen>=0?'win':'loss'}">${yen(P.floatingYen)}</strong></div>
+      <div class="row"><span>已兑现进度</span><strong>${(P.pct*100).toFixed(1)}%</strong></div></div>`;
+    }).join('');
+    const rows=leftover.map(it=>{ const L=it.leg, mk=markOf(extraOpt(month,L.cp,L.strike));
+      const v=mk==null?null:(L.side==='short'?(L.entry-mk):(mk-L.entry))*it.qty*mult;
+      return `<div class="row"><span>${leftoverLabel(it)}</span><span>开 ${L.entry.toFixed(1)} · 最新 ${mk==null?'—':mk.toFixed(1)} · <strong class="${v==null?'':(v>=0?'win':'loss')}">${v==null?'—':yen(v)}</strong></span></div>`; }).join('');
+    el.insertAdjacentHTML('beforeend', `<div style="margin-top:14px;border-top:1px solid var(--line);padding-top:10px"><h2>${B.code} 单边止盈提醒（${thr}%）</h2>${boxes||'<div class="note">没有相差 400 的空+多组合</div>'}${leftover.length?`<div class="sidebox"><div class="k">未配对（行权价相差不是 400，或一空一多方向不符，不按 ${thr}% 提醒）</div>${rows}</div>`:''}<div class="tiny">只在 ${B.code} 同一月份内配对，不与其他月份的腿配对。</div></div>`);
+  }
+}
+
+const APP_VER='202612141456';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();

@@ -105,6 +105,20 @@ def load_page_data(index_path: Path = INDEX) -> dict:
     return json.loads(proc.stdout)
 
 
+def load_extra_positions(index_path: Path = INDEX) -> list:
+    """Parse optional EXTRA_POSITIONS (other held months) from index.html. [] if absent."""
+    src = index_path.read_text(encoding="utf-8")
+    if not re.search(r"const\s+EXTRA_POSITIONS\s*=", src):
+        return []
+    raw = _extract_js_value(src, "EXTRA_POSITIONS")
+    proc = subprocess.run(["node", "-e", "const EXTRA_POSITIONS = " + raw + ";\nconsole.log(JSON.stringify(EXTRA_POSITIONS));"],
+                          check=False, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError("node failed to parse EXTRA_POSITIONS:\n" + proc.stderr)
+    data = json.loads(proc.stdout)
+    return [b for b in data if isinstance(b, dict) and b.get("legs")] if isinstance(data, list) else []
+
+
 def realized_of(trade: dict, mult: float) -> int:
     sign = 1 if trade.get("side") == "short" else -1
     return int(round(sign * (trade["entry"] - trade["exit"]) * trade["qty"] * (trade.get("mult") or mult)))
@@ -291,6 +305,38 @@ def upsert_today(
         )
     page = load_page_data(index_path)
     snap = build_snapshot(page, quotes, today)
+    # Other held months (EXTRA_POSITIONS): mark on their own month chain and add to cumPnL,
+    # so next day's 较昨收 compares like with like. Legs carry their month code.
+    extra_mtm = 0.0
+    for b in load_extra_positions(index_path):
+        month = pos_month_of(b)
+        book = (quotes.get("posBooks") or {}).get(month) or {}
+        chain = book.get("chain") or {}
+        if not chain and quotes.get("posMonth") == month:
+            chain = quotes.get("posChain") or {}
+        if not chain and quotes.get("nearMonth") == month:
+            chain = quotes.get("chain") or {}
+        if not chain and quotes.get("signalMonth") == month:
+            chain = quotes.get("signalChain") or {}
+        mult = b.get("mult") or page["POSITION"].get("mult") or 100
+        miss = []
+        for leg in b["legs"]:
+            key = f"{leg['cp']}{leg['strike']}"
+            mk = mark_of(chain.get(key))
+            row = {"month": month, "side": leg["side"], "cp": leg["cp"], "strike": leg["strike"],
+                   "qty": leg["qty"], "entry": leg["entry"]}
+            if mk is None:
+                miss.append(f"MO{month}-{key}")
+            else:
+                row["mark"] = mk
+                sign = 1 if leg["side"] == "short" else -1
+                extra_mtm += sign * (leg["entry"] - mk) * leg["qty"] * mult
+            snap["legs"].append(row)
+        if miss:
+            raise RuntimeError("missing marks for extra legs: " + ", ".join(miss))
+    if extra_mtm:
+        snap["cumPnL"] = int(round(snap["cumPnL"] + extra_mtm))
+        snap["source"] += "；含其他持仓月 EXTRA_POSITIONS 盯市"
     rows = [r for r in load_snapshots(out_path) if r.get("date") != today]
     rows.append(snap)
     write_snapshots(rows, out_path)
