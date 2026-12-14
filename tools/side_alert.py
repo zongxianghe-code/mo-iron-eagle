@@ -151,11 +151,56 @@ def _fmt_leg(it: dict) -> str:
     return f"{L['side']}{L['cp']}{int(L['strike'])}x{q}@{L['entry']}"
 
 
-def pair_status(page: dict, quotes: dict) -> tuple[dict, list]:
-    """Return ({pair_id: status}, leftover_status_list)."""
+def _month_of(code) -> str | None:
+    import re
+    m = re.search(r"(\d{4})", code or "")
+    return m.group(1) if m else None
+
+
+def extra_chain(quotes: dict, month: str | None) -> dict:
+    """Own-month quotes for an EXTRA_POSITIONS month: posBooks[month].chain, else a same-month
+    posChain / near chain / signal chain (same rule as index.html extraChainOf). Never another month."""
+    if not month:
+        return {}
+    book = (quotes.get("posBooks") or {}).get(month) or {}
+    if isinstance(book, dict) and book.get("chain"):
+        return book["chain"]
+    if quotes.get("posMonth") == month and quotes.get("posChain"):
+        return quotes["posChain"]
+    if quotes.get("nearMonth") == month and quotes.get("chain"):
+        return quotes["chain"]
+    if quotes.get("signalMonth") == month and quotes.get("signalChain"):
+        return quotes["signalChain"]
+    return {}
+
+
+def pair_status(page: dict, quotes: dict, extra_books: list | None = None) -> tuple[dict, list]:
+    """Return ({pair_id: status}, leftover_status_list) for POSITION plus every EXTRA_POSITIONS month.
+
+    Pairing is done separately inside each month's own legs (never across months). The POSITION
+    month keeps its bare ids (P6000-P5600); other months get a "<month>:" prefix on pair and
+    leftover ids (2701:P6000-P5600, 2701:C6100).
+    """
     pos = page["POSITION"]
-    mult = pos.get("mult") or 100
-    chain = sc.chain_for_position(quotes, pos)
+    out, leftover = _book_status(pos, sc.chain_for_position(quotes, pos), None)
+    primary_month = _month_of(pos.get("code"))
+    for b in extra_books or []:
+        month = _month_of(b.get("code"))
+        if not month or month == primary_month:
+            continue
+        o2, l2 = _book_status(b, extra_chain(quotes, month), month, default_mult=pos.get("mult") or 100)
+        for k, v in o2.items():
+            out.setdefault(k, v)
+        leftover.extend(l2)
+    return out, leftover
+
+
+def _book_status(pos: dict, chain: dict, prefix_month: str | None,
+                 default_mult: float = 100) -> tuple[dict, list]:
+    """Pair status for one month's book. prefix_month None = bare ids (POSITION month)."""
+    mult = pos.get("mult") or default_mult
+    month = _month_of(pos.get("code"))
+    pre = f"{prefix_month}:" if prefix_month else ""
     pairs, leftover_raw = form_pairs(pos.get("legs") or [])
     out: dict[str, dict] = {}
     for P in pairs:
@@ -177,7 +222,9 @@ def pair_status(page: dict, quotes: dict) -> tuple[dict, list]:
             [pos.get("code"), _leg_sig_parts(P["shorts"] + P["longs"])],
             separators=(",", ":")).encode()).hexdigest()[:12]
         st = {
-            "id": P["id"],
+            "id": pre + P["id"],
+            "month": month,
+            "mult": mult,
             "name": f"空 {P['cp']}{P['kShort']} + 多 {P['cp']}{P['kLong']}",
             "legs": [_fmt_leg(it) for it in P["shorts"] + P["longs"]],
             "sig": sig,
@@ -198,7 +245,7 @@ def pair_status(page: dict, quotes: dict) -> tuple[dict, list]:
                 target=round(SIDE_TP * credit * mult, 2),
                 met=floating >= SIDE_TP * credit - EPS,
             )
-        out[P["id"]] = st
+        out[pre + P["id"]] = st
     leftover = []
     for it in leftover_raw:
         L, q = it["leg"], it["qty"]
@@ -208,7 +255,8 @@ def pair_status(page: dict, quotes: dict) -> tuple[dict, list]:
         )
         leftover.append({
             "leg": f"{L['side']}{L['cp']}{int(L['strike'])}x{q}@{L['entry']}",
-            "id": f"{L['cp']}{int(L['strike'])}",
+            "id": f"{pre}{L['cp']}{int(L['strike'])}",
+            "month": month,
             "side": L["side"],
             "cp": L["cp"],
             "strike": int(L["strike"]),
@@ -221,15 +269,16 @@ def pair_status(page: dict, quotes: dict) -> tuple[dict, list]:
 
 
 def _is_put(pid: str) -> bool:
-    return pid.startswith("P")
+    return pid.split(":", 1)[-1].startswith("P")
 
 
 def add_put_stops(pairs: dict, mult: float = 100) -> None:
+    """(mult argument is the default; each pair uses its own book's mult when stored.)"""
     """Attach a "stop" dict to every PUT pair (in place). Calls get none."""
     for pid, st in pairs.items():
         if not _is_put(pid):
             continue
-        max_loss = SIDE_TP_WIDTH * mult * st["qty"] - st["credit"]
+        max_loss = SIDE_TP_WIDTH * (st.get("mult") or mult) * st["qty"] - st["credit"]
         info = {"max_loss": round(max_loss, 2), "stop_trigger": None,
                 "loss_ratio": None, "stop_hit": False, "state": "na"}
         if st["credit"] > 0 and max_loss > 0:
@@ -372,8 +421,9 @@ def main() -> int:
     a = ap.parse_args()
 
     page = sc.load_page_data(Path(a.index))
+    extra_books = sc.load_extra_positions(Path(a.index)) if hasattr(sc, "load_extra_positions") else []
     quotes = json.loads(Path(a.quotes).read_text(encoding="utf-8"))
-    pairs, leftover = pair_status(page, quotes)
+    pairs, leftover = pair_status(page, quotes, extra_books)
     sp = Path(a.state)
     state = load_state(sp)
     stop_prev = load_stop_state(sp)
@@ -394,7 +444,7 @@ def main() -> int:
         "new": new,
         "met": met,
         "pairs": {
-            pid: {k: st[k] for k in ("id", "name", "state", "credit", "floating", "pct", "target", "met", "missing", "legs", "qty")}
+            pid: {k: st[k] for k in ("id", "month", "name", "state", "credit", "floating", "pct", "target", "met", "missing", "legs", "qty")}
             for pid, st in pairs.items()
         },
         "leftover": leftover,
