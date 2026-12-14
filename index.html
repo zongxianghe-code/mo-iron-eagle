@@ -82,6 +82,7 @@ svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius
   <button type="button" id="tabBasis">贴水年化</button>
   <button type="button" id="tabPos">现有持仓</button>
   <button type="button" id="tabTp">单边止盈<span class="tabbadge" id="tabTpBadge"></span></button>
+  <button type="button" id="tabMargin">保证金</button>
 </div>
 <div class="status" id="status">加载中…</div>
 <button class="refresh" id="btn" type="button">刷新</button>
@@ -128,9 +129,16 @@ svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius
   <div class="card sidecard" id="sideTpCard"></div>
 </section>
 
+<section class="panel" id="panelMargin">
+  <div class="card" id="marginCard"></div>
+</section>
+
 <script>
 /* 单边止盈常量须在任何渲染调用前初始化 */
 const SIDE_TP = 0.80;
+/* 中金所保证金常量（须早于任何渲染调用） */
+const MARGIN_MULT=100, MARGIN_MIN=0.5, MARGIN_COEFS=[0.12,0.15];
+let marginBasis='settle'; // 'settle'=昨结算价+昨收（交易所口径） | 'last'=最新价+最新指数（盘中估算）
 const SIDE_TP_WIDTH = 400;
 const FALLBACK = {
   asOf:'2026-11-05 10:02 Asia/Shanghai',
@@ -377,9 +385,10 @@ document.getElementById('tabStrat').onclick=()=>showTab('strat');
 document.getElementById('tabBasis').onclick=()=>showTab('basis');
 document.getElementById('tabPos').onclick=()=>showTab('pos');
 document.getElementById('tabTp').onclick=()=>showTab('tp');
+document.getElementById('tabMargin').onclick=()=>showTab('margin');
 
 function showTab(name){
-  const map={strat:['tabStrat','panelStrat'],basis:['tabBasis','panelBasis'],pos:['tabPos','panelPos'],tp:['tabTp','panelTp']};
+  const map={strat:['tabStrat','panelStrat'],basis:['tabBasis','panelBasis'],pos:['tabPos','panelPos'],tp:['tabTp','panelTp'],margin:['tabMargin','panelMargin']};
   if(!map[name]) name='strat';
   for(const k of Object.keys(map)){
     const on=k===name;
@@ -389,12 +398,14 @@ function showTab(name){
   location.hash=name==='strat'?'strat':name;
   if(name==='pos') renderPos();
   if(name==='tp') renderSideTp();
+  if(name==='margin') renderMargin();
 }
 (function initHash(){
   const h=(location.hash||'').replace('#','');
   if(h==='basis') showTab('basis');
   else if(h==='pos'||h==='hold') showTab('pos');
   else if(h==='tp'||h==='sidetp') showTab('tp');
+  else if(h==='margin'||h==='bzj') showTab('margin');
 })();
 
 function shanghaiNow(){
@@ -944,7 +955,7 @@ async function pullQuotes(){
     basisData={idx:d.basis.idx||{},fut:d.basis.fut||{},time:d.basis.time||d.asOf||'',live:true};
   }
   await pullDailySnapshots();
-  renderStrat(); renderBasis(); renderPos();
+  renderStrat(); renderBasis(); renderPos(); renderMargin();
 }
 
 /** 其他月份持仓的行情：quotes.json posBooks[月]（update_quotes.py 写入）；否则同月的 posChain / 近月 chain / 信号月 signalChain */
@@ -1064,7 +1075,116 @@ function renderExtraSideTp(){
   }
 }
 
-const APP_VER='202612141456';
+/* ===== 中金所（CFFEX）股指期权卖方最低保证金 =====
+ * 来源：《中国金融期货交易所股指期权合约交易细则》第二十三条；MO 参数 保证金调整系数 12%、最低保障系数 0.5
+ *（中金所「期权合约结算业务参数表」20260420，抓取时可查到的最新一份；上市通知 2022-07-18 初始为 15%，故同列 15% 对照）。
+ * 看涨 = 权利金×乘数 + max(S×乘数×c − 虚值额, 0.5×S×乘数×c)；看跌 = 权利金×乘数 + max(S×乘数×c − 虚值额, 0.5×K×乘数×c)。
+ * 权利金=合约结算价，S=标的指数(000852)收盘价。买入腿不收保证金。中金所股指期权目前没有组合保证金，只能逐腿相加。 */
+function marginIndexPx(){
+  const i=snap.idx; if(!i||!i.last) return null;
+  return marginBasis==='settle' ? {px:i.last-(i.chg||0), tag:'昨收'} : {px:i.last, tag:'最新'};
+}
+function marginPrem(opt){
+  if(!opt) return null;
+  if(marginBasis==='settle'){
+    if(opt.settle>0) return {v:opt.settle, tag:'昨结'};
+    const m=markOf(opt); return m==null?null:{v:m, tag:'最新(缺昨结)', fb:true};
+  }
+  const m=markOf(opt); return m==null?null:{v:m, tag:'最新'};
+}
+function marginLeg(cp,K,prem,S,c){
+  const otm=cp==='C'?Math.max((K-S)*MARGIN_MULT,0):Math.max((S-K)*MARGIN_MULT,0);
+  const a=S*MARGIN_MULT*c-otm;
+  const b=MARGIN_MIN*(cp==='C'?S:K)*MARGIN_MULT*c;
+  return {otm:otm, a:a, b:b, floor:b>a, m:prem*MARGIN_MULT+Math.max(a,b)};
+}
+/** legs: [{side,cp,strike,qty}]; getQ(cp,k)->行情。返回逐腿明细与按各系数的合计（逐腿相加=交易所最低，无组合） */
+function marginCalc(legs,getQ){
+  const ix=marginIndexPx(); const S=ix&&ix.px; const rows=[]; const tot=MARGIN_COEFS.map(()=>0); let missing=[], fb=false;
+  for(const L of legs){
+    const q=L.qty||1;
+    if(L.side!=='short'){ rows.push({L:L,q:q,free:true}); continue; }
+    const pr=marginPrem(getQ(L.cp,L.strike));
+    if(!pr||!S){ missing.push(L.cp+L.strike); rows.push({L:L,q:q,miss:true}); continue; }
+    if(pr.fb) fb=true;
+    const per=MARGIN_COEFS.map(c=>marginLeg(L.cp,L.strike,pr.v,S,c));
+    per.forEach((x,i)=>{tot[i]+=x.m*q;});
+    rows.push({L:L,q:q,pr:pr,per:per});
+  }
+  return {rows:rows,tot:tot,S:S,ix:ix,missing:missing,fb:fb};
+}
+function marginTable(R){
+  const hd='<tr><th>腿</th><th>'+(marginBasis==='settle'?'昨结':'现价')+'</th><th>虚值额</th>'+MARGIN_COEFS.map(c=>'<th>'+(c*100)+'%</th>').join('')+'</tr>';
+  const body=R.rows.map(function(r){
+    const lab=(r.L.side==='short'?'卖 ':'买 ')+r.L.cp+r.L.strike+(r.q>1?' ×'+r.q:'');
+    if(r.free) return '<tr><td>'+lab+'</td><td colspan="'+(2+MARGIN_COEFS.length)+'" class="tiny" style="text-align:right">买方腿不收保证金</td></tr>';
+    if(r.miss) return '<tr><td>'+lab+'</td><td colspan="'+(2+MARGIN_COEFS.length)+'" class="warn" style="text-align:right">行情缺失</td></tr>';
+    const p0=r.per[0];
+    return '<tr><td>'+lab+'</td><td>'+r.pr.v.toFixed(1)+(r.pr.fb?'*':'')+'</td><td>'+yen(p0.otm)+'</td>'+
+      r.per.map(function(x){return '<td>'+yen(x.m*r.q)+(x.floor?'<span class="tiny" title="最低保障">ᶠ</span>':'')+'</td>';}).join('')+'</tr>';
+  }).join('');
+  const foot='<tr><td><strong>合计（逐腿相加）</strong></td><td></td><td></td>'+R.tot.map(function(t){return '<td><strong>'+yen(t)+'</strong></td>';}).join('')+'</tr>';
+  return '<div class="scrollx"><table class="chain"><thead>'+hd+'</thead><tbody>'+body+foot+'</tbody></table></div>';
+}
+function marginBookHtml(title,exp,legs,month,note){
+  const R=marginCalc(legs,function(cp,k){return extraOpt(month,cp,k);});
+  const warn=(R.missing.length?'<div class="note warn">缺行情行权价：'+R.missing.join(', ')+'，该腿保证金暂缺，合计偏低。</div>':'')+
+    (R.fb?'<div class="note warn">带 * 的腿缺昨结算价，已退回用最新价，不是交易所口径（等下一次行情更新）。</div>':'');
+  const sells=legs.filter(L=>L.side==='short').reduce((a,L)=>a+(L.qty||1),0);
+  return '<h2>'+title+'<span class="tiny"> · 到期 '+exp+' · 空腿 '+sells+' 张</span></h2>'+marginTable(R)+warn+
+    '<div class="row"><span>中金所最低保证金（12%）</span><strong>'+yen(R.tot[0])+'</strong></div>'+
+    '<div class="row"><span>对照（15%）</span><strong>'+yen(R.tot[1])+'</strong></div>'+
+    '<div class="row"><span>组合保证金后</span><span class="tiny">中金所暂无组合保证金，与上相同</span></div>'+(note||'');
+}
+function marginFreshLegs(m){
+  const a=sigOf().atm;
+  const base=[{side:'short',cp:'P',strike:a-100,qty:1},{side:'long',cp:'P',strike:a-500,qty:1}];
+  return m==='3' ? base.concat([{side:'short',cp:'C',strike:a+300,qty:1}])
+                 : base.concat([{side:'short',cp:'C',strike:a+400,qty:1},{side:'long',cp:'C',strike:a+800,qty:1}]);
+}
+function marginFreshHtml(m){
+  const S0=sigOf(), month=S0.month, legs=marginFreshLegs(m);
+  const getQ=function(cp,k){return sigOpt(cp,k);};
+  const R=marginCalc(legs,getQ);
+  let credit=0, miss=false;
+  for(const L of legs){
+    const o=getQ(L.cp,L.strike); const px=o?(L.side==='short'?(o.bid||o.last):(o.ask||o.last)):0;
+    if(!px){miss=true;continue;}
+    credit+=(L.side==='short'?1:-1)*px;
+  }
+  const longCall=legs.some(L=>L.side==='long'&&L.cp==='C');
+  return '<div class="sidebox"><h2>'+(m==='3'?'三腿':'四腿')+'：'+legs.map(function(L){return (L.side==='short'?'卖':'买')+L.cp+L.strike;}).join(' / ')+'</h2>'+marginTable(R)+
+    (R.missing.length?'<div class="note warn">缺行情：'+R.missing.join(', ')+'</div>':'')+
+    '<div class="row"><span>最低保证金 12%（现行）</span><strong>'+yen(R.tot[0])+'</strong></div>'+
+    '<div class="row"><span>最低保证金 15%（对照）</span><strong>'+yen(R.tot[1])+'</strong></div>'+
+    '<div class="row"><span>参考净收权利金（卖按买价、买按卖价）</span><span>'+(miss?'—':credit.toFixed(1)+' 点 ≈ '+yen(credit*MARGIN_MULT))+'</span></div>'+
+    (longCall?'<div class="note">买 C'+legs[legs.length-1].strike+' 是买方腿，不收保证金，只多付权利金；保证金全部来自两条卖腿。</div>':'')+'</div>';
+}
+function renderMargin(){
+  const el=document.getElementById('marginCard'); if(!el) return;
+  const ix=marginIndexPx();
+  const isS=marginBasis==='settle';
+  let h='<h2>中金所最低保证金（卖方，每手乘数 '+MARGIN_MULT+'）</h2>'+
+    '<div class="seg" style="margin:6px 0 8px"><button type="button" id="mgS" class="'+(isS?'on':'')+'">昨结算价 + 昨收（交易所口径）</button><button type="button" id="mgL" class="'+(isS?'':'on')+'">最新价（估算）</button></div>'+
+    '<div class="row"><span>保证金调整系数 / 最低保障系数</span><strong>12%（现行）· 15%（对照）/ 0.5</strong></div>'+
+    '<div class="row"><span>标的指数 000852 '+(ix?ix.tag:'')+'</span><strong>'+(ix?ix.px.toFixed(2):'—')+'</strong></div>'+
+    '<div class="row"><span>行情时间</span><span>'+(snap.asOf||'—')+'</span></div>'+
+    '<div class="note">每手卖出期权保证金 = 合约结算价×100 + max(指数价×100×系数 − 虚值额, 0.5×（看涨用指数价，看跌用行权价）×100×系数)；买入腿不收。表中「ᶠ」表示取了最低保障值。</div>';
+  const books=[{title:POSITION.code,exp:POSITION.exp||expOf(posMonthCode()),legs:POSITION.legs,month:posMonthCode()}];
+  for(const B of extraBooks()) books.push({title:B.code,exp:B.exp||expOf(codeMonth(B.code)),legs:B.legs,month:codeMonth(B.code)});
+  h+='<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px"><div class="k" style="margin-bottom:6px">① 当前持仓（按月份分开，只逐腿相加）</div>'+
+    books.map(function(b){return '<div class="sidebox">'+marginBookHtml(b.title,b.exp,b.legs,b.month)+'</div>';}).join('')+'</div>';
+  const S0=sigOf();
+  h+='<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px"><div class="k" style="margin-bottom:6px">② 新开一组（信号月 MO'+S0.month+'，ATM '+S0.atm+'，各 1 手）</div>'+
+    marginFreshHtml('3')+marginFreshHtml('4')+'</div>';
+  h+='<div class="note" style="margin-top:10px">说明：①中金所股指期权目前没有组合保证金（垂直价差、跨式等都没有优惠），卖腿逐腿计算，所以上面的合计就是交易所最低；买腿免收。②交易所的保证金按结算后的合约结算价和指数收盘价计算，开仓时按上一交易日的标准收取；盘中的「最新价」口径只是估算。③期货公司通常在交易所标准上再加收若干个百分点，实际占用以券商为准。④12% 是中金所结算参数表（2026-04-20）里的现行系数，15% 是上市初期值，供对照；若中金所调整系数，以公告为准。</div>';
+  el.innerHTML=h;
+  const bS=document.getElementById('mgS'), bL=document.getElementById('mgL');
+  if(bS) bS.onclick=function(){marginBasis='settle';renderMargin();};
+  if(bL) bL.onclick=function(){marginBasis='last';renderMargin();};
+}
+
+const APP_VER='202612141529';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
@@ -1076,7 +1196,7 @@ async function smartRefresh(forceFull){
   }catch(e){
     live=false;
     document.getElementById('status').textContent='拉取失败（'+((e&&e.message)||'error')+'）· 仍显示缓存 '+ (snap.asOf||'');
-    renderStrat(); renderBasis(); renderPos();
+    renderStrat(); renderBasis(); renderPos(); renderMargin();
   }finally{
     if(btn){ btn.disabled=false; btn.textContent='刷新'; }
   }
@@ -1095,8 +1215,8 @@ function seedFallbackChain(){
   FALLBACK.chain=base; snap.chain=JSON.parse(JSON.stringify(base));
 }
 seedFallbackChain();
-renderStrat(); renderBasis(); renderPos();
-pullDailySnapshots().then(()=>{ renderPos(); });
+renderStrat(); renderBasis(); renderPos(); renderMargin();
+pullDailySnapshots().then(()=>{ renderPos(); renderMargin(); });
 smartRefresh(false);
 if(timer) clearInterval(timer);
 timer=setInterval(()=>{ const s=sessionMode(); if(s.mode!=='off') smartRefresh(false); else setStatus(); }, 300000);

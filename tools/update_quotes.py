@@ -57,6 +57,8 @@ def parse_opt(s: str) -> dict:
     return {
         "bvol": float(p[0] or 0), "bid": float(p[1] or 0), "last": float(p[2] or 0),
         "ask": float(p[3] or 0), "svol": float(p[4] or 0),
+        # Sina field 8 = prior-day settlement price (昨结算价); used by the page's CFFEX margin calculator.
+        "settle": float(p[8] or 0) if len(p) > 8 else 0,
     }
 
 
