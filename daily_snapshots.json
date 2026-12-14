@@ -1424,5 +1424,99 @@
         "mark": 58.0
       }
     ]
+  },
+  {
+    "date": "2026-12-14",
+    "basis": "收盘价",
+    "source": "新浪盘末最新价（持仓月 MO2612，quotes.json asOf 2026-12-14 15:02:50 Asia/Shanghai）；含其他持仓月 EXTRA_POSITIONS 盯市",
+    "asOf": "2026-12-14 15:02:50 Asia/Shanghai",
+    "im": 6167.6,
+    "cumPnL": -27720,
+    "realized": -27620,
+    "legs": [
+      {
+        "side": "long",
+        "cp": "P",
+        "strike": 5200,
+        "qty": 1,
+        "entry": 99.8,
+        "mark": 1.0
+      },
+      {
+        "side": "short",
+        "cp": "C",
+        "strike": 6000,
+        "qty": 1,
+        "entry": 139.6,
+        "mark": 196.6
+      },
+      {
+        "side": "short",
+        "cp": "P",
+        "strike": 6100,
+        "qty": 1,
+        "entry": 156,
+        "mark": 63.4
+      },
+      {
+        "side": "short",
+        "cp": "C",
+        "strike": 6200,
+        "qty": 1,
+        "entry": 161,
+        "mark": 73.6
+      },
+      {
+        "side": "long",
+        "cp": "C",
+        "strike": 6600,
+        "qty": 1,
+        "entry": 79.8,
+        "mark": 4.8
+      },
+      {
+        "side": "long",
+        "cp": "P",
+        "strike": 5600,
+        "qty": 1,
+        "entry": 22.2,
+        "mark": 3.4
+      },
+      {
+        "side": "short",
+        "cp": "P",
+        "strike": 6000,
+        "qty": 1,
+        "entry": 102.2,
+        "mark": 34.0
+      },
+      {
+        "month": "2701",
+        "side": "short",
+        "cp": "C",
+        "strike": 6100,
+        "qty": 1,
+        "entry": 238,
+        "mark": 235.0
+      },
+      {
+        "month": "2701",
+        "side": "long",
+        "cp": "P",
+        "strike": 5600,
+        "qty": 1,
+        "entry": 71.8,
+        "mark": 69.0
+      },
+      {
+        "month": "2701",
+        "side": "short",
+        "cp": "C",
+        "strike": 6500,
+        "qty": 1,
+        "entry": 87.8,
+        "mark": 87.6
+      }
+    ]
   }
 ]
