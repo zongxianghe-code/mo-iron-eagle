@@ -14,7 +14,9 @@
 2) MO2701 entry conditions (ENTRY2701_ALERT), same four conditions as the board's first page:
    iv      : MO2701 ATM IV > 25%
    days    : MO2701 remaining trading days > 5 (today before 15:00 counts, through expiry, weekends excluded)
-   book    : order book normal (the page hard-codes this as always passed)
+   book    : 盘口正常 = strike ladder wide enough: every suggested leg's exact strike (3-leg and
+             4-leg sets) is listed in the MO2701 chain. Not about order-book quantities.
+             A strike counts as listed only if its own key exists with a price; no substitute strike.
    ivdown  : ATM IV now < 1 trading hour ago < 2 trading hours ago (same month; points within +-10
              trading minutes; 'na' while history is insufficient) -- uses quotes.json ivHist
    Always evaluated for MO2701, whatever month the signal page shows.
@@ -180,6 +182,34 @@ def leg3_check(page: dict, extra: list, quotes: dict) -> dict:
     return out
 
 
+def listed(chain: dict, cp: str, k: int) -> bool:
+    """True only if this exact contract is in the chain with some price (no nearest-strike substitute)."""
+    o = chain.get(f"{cp}{int(k)}")
+    if not isinstance(o, dict):
+        return False
+    return any((o.get(f) or 0) > 0 for f in ("bid", "ask", "last", "settle"))
+
+
+def ladder_check(chain: dict, atm) -> dict:
+    """Check the suggested 3-leg and 4-leg strikes (same offsets as index.html suggestLegs)."""
+    out = {"strikes": [], "missing3": [], "missing4": [], "book3": "na", "book4": "na", "book": "na", "range": None}
+    ks = sorted({int(k[1:]) for k in chain})
+    if ks:
+        out["range"] = (ks[0], ks[-1])
+    if not atm or not chain:
+        return out
+    a = int(atm)
+    s3 = [("P", a - 100), ("P", a - 500), ("C", a + 300)]
+    s4 = [("P", a - 100), ("P", a - 500), ("C", a + 400), ("C", a + 800)]
+    out["missing3"] = [f"{cp}{k}" for cp, k in s3 if not listed(chain, cp, k)]
+    out["missing4"] = [f"{cp}{k}" for cp, k in s4 if not listed(chain, cp, k)]
+    out["book3"] = "fail" if out["missing3"] else "pass"
+    out["book4"] = "fail" if out["missing4"] else "pass"
+    out["book"] = "pass" if out["book3"] == "pass" and out["book4"] == "pass" else "fail"
+    out["strikes"] = ks
+    return out
+
+
 def px(chain: dict, cp: str, k: int, field: str):
     o = chain.get(f"{cp}{k}") or {}
     return o.get(field) or o.get("last") or None
@@ -193,10 +223,12 @@ def entry_check(quotes: dict, now: datetime) -> dict:
         iv = pts[-1]["iv"] if pts else None
     days = trading_days_left(ENTRY_MONTH, now)
     ivd = eval_iv_down(quotes.get("ivHist") or [], ENTRY_MONTH)
+    atm0 = blk.get("atm")
+    lad = ladder_check(blk.get("chain") or {}, atm0)
     cond = {
         "iv": "na" if iv is None else ("pass" if iv > IV_MIN else "fail"),
         "days": "pass" if days > DAYS_MIN else "fail",
-        "book": "pass",
+        "book": lad["book"],
         "ivdown": ivd["state"],
     }
     met = all(v == "pass" for v in cond.values())
@@ -210,7 +242,7 @@ def entry_check(quotes: dict, now: datetime) -> dict:
         legs4 = [("sellP", a - 100, px(chain, "P", a - 100, "bid")), ("buyP", a - 500, px(chain, "P", a - 500, "ask")),
                  ("sellC", a + 400, px(chain, "C", a + 400, "bid")), ("buyC", a + 800, px(chain, "C", a + 800, "ask"))]
     return {"cond": cond, "met": met, "iv": iv, "days": days, "ivd": ivd, "atm": atm, "F": blk.get("F"),
-            "legs3": legs3, "legs4": legs4}
+            "legs3": legs3, "legs4": legs4, "ladder": lad}
 
 
 def fmt_legs(legs) -> str:
@@ -285,9 +317,13 @@ def main() -> int:
     if ivd.get("p1") and ivd.get("p2"):
         ivd_txt = (f" ivpath={ivd['p2']['iv'] * 100:.2f}%({ivd['p2']['t'][5:]})>"
                    f"{ivd['p1']['iv'] * 100:.2f}%({ivd['p1']['t'][5:]})>{ivd['cur']['iv'] * 100:.2f}%({ivd['cur']['t'][5:]})")
+    lad = en["ladder"]
     line4 = (f"ENTRY2701_ALERT new={yn(en_new)} met={yn(en['met'])} iv={c['iv']} days={c['days']} book={c['book']} "
              f"ivdown={c['ivdown']} ivval={ivs} daysleft={en['days']} atm={en['atm']} "
-             f"signalMonth={quotes.get('signalMonth')} legs3={fmt_legs(en['legs3'])} legs4={fmt_legs(en['legs4'])}"
+             f"book3={lad['book3']} book4={lad['book4']} "
+             f"missing3={','.join(lad['missing3']) or 'none'} missing4={','.join(lad['missing4']) or 'none'} "
+             + (f"strikeRange={lad['range'][0]}-{lad['range'][1]} " if lad.get("range") else "strikeRange=na ")
+             + f"signalMonth={quotes.get('signalMonth')} legs3={fmt_legs(en['legs3'])} legs4={fmt_legs(en['legs4'])}"
              f"{ivd_txt} asOf={as_of.replace(' ', '_')}")
 
     if not a.dry_run:
