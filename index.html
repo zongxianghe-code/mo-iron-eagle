@@ -484,6 +484,24 @@ function isSug(cp,k,c){
   return suggestLegs(c).some(L=>L.cp===cp && L.k===k);
 }
 
+function strikeListed(chain,cp,k){
+  const o=chain&&chain[(cp==='P'?'P':'C')+k];
+  if(!o||typeof o!=='object') return false;
+  return ['bid','ask','last','settle'].some(f=>(+o[f]||0)>0);
+}
+function ladderCheck(chain,atm){
+  const out={book:'na',book3:'na',book4:'na',missing3:[],missing4:[]};
+  if(!atm||!chain||!Object.keys(chain).length) return out;
+  const a=+atm;
+  const s3=[['P',a-100],['P',a-500],['C',a+300]];
+  const s4=[['P',a-100],['P',a-500],['C',a+400],['C',a+800]];
+  out.missing3=s3.filter(([cp,k])=>!strikeListed(chain,cp,k)).map(([cp,k])=>cp+k);
+  out.missing4=s4.filter(([cp,k])=>!strikeListed(chain,cp,k)).map(([cp,k])=>cp+k);
+  out.book3=out.missing3.length?'fail':'pass';
+  out.book4=out.missing4.length?'fail':'pass';
+  out.book=(out.book3==='pass'&&out.book4==='pass')?'pass':'fail';
+  return out;
+}
 function compute(){
   const S=sigOf();
   const atm=S.atm;
@@ -499,14 +517,16 @@ function compute(){
   const ivOk=S.iv>0.25;
   const days=tradingDaysLeft(S.month);
   const daysOk=days>5;
-  const bookOk=true;
+  // 盘口正常 = 档位宽度够：三腿与四腿建议腿的行权价都必须在信号月链上挂牌且有价格（不用替代档位），与 tools/extra_alert.py 一致
+  const lad=ladderCheck(S.chain||{}, atm);
+  const bookOk=lad.book==='pass';
   const ivd=evalIvDown(S.hist,S.month);
   const ivDropChecked=ivd.state!=='wait';
   const ivDownOk=ivd.state==='ok';
   const passed=(ivOk?1:0)+(daysOk?1:0)+(bookOk?1:0)+(ivDownOk?1:0);
   const blocked=ivDropChecked?0:1;
   const waiting=0;
-  return {atm,sp,lp,sc3,sc4,lc4,credit3,credit4,maxWin3,maxLossDown,maxWin4,maxLoss4,ivOk,days,daysOk,bookOk,ivd,ivDropChecked,ivDownOk,passed,blocked,waiting,S};
+  return {atm,sp,lp,sc3,sc4,lc4,credit3,credit4,maxWin3,maxLossDown,maxWin4,maxLoss4,ivOk,days,daysOk,bookOk,lad,ivd,ivDropChecked,ivDownOk,passed,blocked,waiting,S};
 }
 
 function setStatus(extra){
@@ -575,6 +595,13 @@ function renderStrat(){
     <div class="card"><div class="k">已满足</div><div class="v win">${c.passed}</div></div>
     <div class="card"><div class="k">未核实</div><div class="v warn">${c.blocked}</div></div>
     <div class="card"><div class="k">待确认</div><div class="v warn">${c.waiting}</div></div>`;
+  const lad=c.lad||{book:'na',missing3:[],missing4:[]};
+  const bookDot=lad.book==='pass'?'ok':(lad.book==='fail'?'bad':'wait');
+  const bookPill=bookDot, bookTxt=lad.book==='pass'?'已过':(lad.book==='fail'?'未过':'未核实');
+  const miss3=(lad.missing3||[]).join('、'), miss4=(lad.missing4||[]).join('、');
+  const bookNote=lad.book==='na' ? 'MO'+S.month+' 期权链暂无数据，无法核对档位'
+    : lad.book==='pass' ? 'MO'+S.month+' 三腿（卖P '+(c.atm-100)+' / 买P '+(c.atm-500)+' / 卖C '+(c.atm+300)+'）与四腿（卖P '+(c.atm-100)+' / 买P '+(c.atm-500)+' / 卖C '+(c.atm+400)+' / 买C '+(c.atm+800)+'）的行权价均已挂牌'
+    : 'MO'+S.month+' 建议腿行权价未挂牌：'+[miss3?'三腿缺 '+miss3:'', miss4?'四腿缺 '+miss4:''].filter(Boolean).join('；')+'（档位宽度不够）';
   const ivPill=c.ivOk?'ok':'bad', ivDot=c.ivOk?'ok':'bad', ivTxt=c.ivOk?'已过':'未过';
   const dPill=c.daysOk?'ok':'bad', dDot=c.daysOk?'ok':'bad', dTxt=c.daysOk?'已过':'未过';
   let conclusion;
@@ -598,7 +625,7 @@ function renderStrat(){
     ${S.switched?`<div class="note">${switchNote(S).replace(/<[^>]+>/g,'')}</div>`:''}
     <div class="trig"><div class="trig-head"><span class="dot ${ivDot}"></span><span>IV &gt; 25%</span><span class="pill ${ivPill}">${ivTxt}</span></div><div class="note">MO${S.month} ATM IV ≈ ${(S.iv*100).toFixed(1)}%</div></div>
     <div class="trig"><div class="trig-head"><span class="dot ${dDot}"></span><span>剩余交易日 &gt; 5</span><span class="pill ${dPill}">${dTxt}</span></div><div class="note">MO${S.month} → ${expOf(S.month)} · 剩余约 ${c.days} 个交易日（仅排除周末）</div></div>
-    <div class="trig"><div class="trig-head"><span class="dot ok"></span><span>信号月盘口正常</span><span class="pill ok">已过</span></div></div>
+    <div class="trig"><div class="trig-head"><span class="dot ${bookDot}"></span><span>信号月盘口正常（档位宽度）</span><span class="pill ${bookPill}">${bookTxt}</span></div><div class="note">${bookNote}</div></div>
     <div class="trig"><div class="trig-head"><span class="dot ${ivdDot}"></span><span>IV 连续两小时下行</span><span class="pill ${ivdPill}">${ivdTxt}</span></div><div class="note">${ivdNote}</div></div>
     <div class="note"><strong>结论：</strong>${conclusion}</div>
     <div class="note">止盈封锁 / 叠加组数仅回测使用，实时跟进不计。</div>`;
@@ -1230,7 +1257,7 @@ function renderMargin(){
   el.innerHTML=h;
 }
 
-const APP_VER='202612151428';
+const APP_VER='202612151503';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
