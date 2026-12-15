@@ -1518,5 +1518,40 @@
         "mark": 87.6
       }
     ]
+  },
+  {
+    "date": "2026-12-15",
+    "basis": "收盘价",
+    "source": "新浪盘末最新价（持仓月 MO2612，quotes.json asOf 2026-12-15 15:04:58 Asia/Shanghai）",
+    "asOf": "2026-12-15 15:04:58 Asia/Shanghai",
+    "im": 6199.4,
+    "cumPnL": -26300,
+    "realized": -18580,
+    "legs": [
+      {
+        "side": "short",
+        "cp": "C",
+        "strike": 6000,
+        "qty": 1,
+        "entry": 139.6,
+        "mark": 221.0
+      },
+      {
+        "side": "short",
+        "cp": "C",
+        "strike": 6200,
+        "qty": 1,
+        "entry": 161,
+        "mark": 80.0
+      },
+      {
+        "side": "long",
+        "cp": "C",
+        "strike": 6600,
+        "qty": 1,
+        "entry": 79.8,
+        "mark": 3.0
+      }
+    ]
   }
 ]
