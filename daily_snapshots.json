@@ -1553,5 +1553,15 @@
         "mark": 3.0
       }
     ]
+  },
+  {
+    "date": "2026-12-16",
+    "basis": "收盘价",
+    "source": "新浪盘末最新价（持仓月 MO2612，quotes.json asOf 2026-12-16 15:01:02 Asia/Shanghai）",
+    "asOf": "2026-12-16 15:01:02 Asia/Shanghai",
+    "im": 6201.4,
+    "cumPnL": -19840,
+    "realized": -19840,
+    "legs": []
   }
 ]
