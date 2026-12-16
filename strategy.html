@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="theme-color" content="#0b1220"/>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"/>
+<meta http-equiv="Pragma" content="no-cache"/>
+<meta http-equiv="Expires" content="0"/>
+<meta name="apple-mobile-web-app-title" content="MO策略盘口"/>
+<title>MO 策略盘口</title>
+<style>
+:root{--bg:#0b1220;--card:#162033;--text:#eef3fb;--muted:#9aa8bf;--win:#3dd68c;--loss:#f07178;--warn:#ffb454;--line:#2a3a55;--accent:#59a5ff;--blue:#3b82f6;--head:#1a2740;--sug:#f07178}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans SC",sans-serif;background:var(--bg);color:var(--text);padding:16px;padding-bottom:64px}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--muted);font-size:13px;line-height:1.45;margin:0 0 8px}
+.tabs{display:flex;gap:6px;margin:0 0 12px}
+.tabs button{flex:1;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:12px;padding:10px 4px;font-size:13px;font-weight:600;line-height:1.2;white-space:nowrap}
+.tabs button.on{background:var(--accent);color:#041018;border:0}
+.tabbadge{display:none;margin-left:3px;background:var(--win);color:#04140c;border-radius:999px;min-width:16px;padding:0 5px;font-size:10px;font-weight:800;line-height:16px;vertical-align:middle}
+.tabbadge.on{display:inline-block}
+.seg{display:flex;gap:8px;margin:0 0 14px}
+.seg button{flex:1;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:12px;padding:12px;font-size:15px}
+.seg button.on{background:var(--accent);color:#041018;border:0;font-weight:700}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+.k{color:var(--muted);font-size:12px}
+.v{font-size:clamp(22px,7vw,34px);font-weight:750;margin-top:6px;overflow-wrap:anywhere;line-height:1.15}
+.win{color:var(--win)}.loss{color:var(--loss)}.warn{color:var(--warn)}.sug{color:var(--sug)}
+.metrics{display:grid;grid-template-columns:1fr;gap:10px;margin-bottom:12px}
+@media (min-width:420px){.metrics{grid-template-columns:1fr 1fr 1fr}}
+.metrics .card{margin:0}
+.row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px dashed var(--line);font-size:14px}
+.row:last-child{border:0}
+.row.suggest span:first-child,.row.suggest strong{color:var(--sug);font-weight:700}
+.note{font-size:12px;color:var(--muted);line-height:1.5;margin-top:8px}
+.pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:11px}
+.ok{background:#123528;color:var(--win)}.bad{background:#3a1d24;color:var(--loss)}.wait{background:#3a2a12;color:var(--warn)}
+.trig{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-bottom:1px solid var(--line);font-size:14px}
+.trig:last-child{border:0}
+.trig-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.trig .note{margin-top:0}
+.dot{width:12px;height:12px;border-radius:50%;flex:0 0 auto}
+.dot.ok{background:var(--win)}.dot.bad{background:var(--loss)}.dot.wait{background:var(--warn)}
+button.refresh{display:block;width:100%;border:0;background:var(--accent);color:#041018;font-weight:700;border-radius:14px;padding:16px 20px;font-size:18px;min-height:56px;margin:12px 0 16px}
+.status{font-size:12px;color:var(--muted);margin-bottom:8px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.grid2 .card{margin:0}
+.tiny{font-size:11px;color:var(--muted)}
+.chg.up,.pos{color:var(--loss)}.chg.down,.neg{color:var(--win)}
+table.chain,table.basis{width:100%;border-collapse:collapse;font-size:12px;margin-top:4px}
+table.chain th,table.chain td,table.basis th,table.basis td{padding:8px 4px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+table.chain th:first-child,table.chain td:first-child,table.basis th:first-child,table.basis td:first-child{text-align:left}
+table.chain th,table.basis th{color:var(--muted);font-weight:600}
+table.chain tr.atm td{background:#1c2b44;font-weight:700}
+table.chain td.sug-p,table.chain td.sug-c{color:var(--sug);font-weight:700;background:rgba(240,113,120,.12)}
+table.basis tr.group td{background:var(--head);color:var(--accent);font-weight:700;text-align:left}
+table.basis tr.front .code{background:var(--blue);color:#fff;border-radius:6px;padding:2px 6px;font-weight:700}
+table.basis .strong{font-weight:700;color:#fff}
+.scrollx{overflow-x:auto;-webkit-overflow-scrolling:touch}
+h2{font-size:15px;margin:0 0 8px;font-weight:700}
+.panel{display:none}.panel.on{display:block}
+.basis-wrap{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px;overflow-x:auto}
+.tag{display:inline-block;border-radius:6px;padding:1px 6px;font-size:11px;font-weight:700;background:rgba(240,113,120,.18);color:var(--sug);margin-left:4px}
+svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius:12px}
+.sidebadge{display:inline-block;border-radius:8px;padding:3px 9px;font-size:12px;font-weight:700;background:#26344d;color:var(--muted)}
+.sidebadge.met{background:var(--win);color:#04140c}
+.sidecard.met{border-color:var(--win);box-shadow:0 0 0 1px var(--win) inset}
+.sidebox{padding:8px 0 4px;border-bottom:1px dashed var(--line)}.sidebox:last-child{border:0}
+</style>
+<body>
+<h1>MO 策略盘口</h1>
+<div class="sub">中证1000 短波动 · 策略参考</div>
+<div class="status" id="status">加载中…</div>
+<button class="refresh" id="btn" type="button">刷新</button>
+<div class="sub" id="sessHint">行情文件约每 5 分钟更新。点刷新会整页重载（躲开桌面图标缓存）。</div>
+
+<section class="panel on" id="panelStrat">
+  <div class="grid2" id="mkt"></div>
+  <div class="card" id="volCard"></div>
+  <div class="card" id="fut"></div>
+  <div class="card" id="chainCard"></div>
+  <div class="seg">
+    <button type="button" id="b3" class="on">三腿</button>
+    <button type="button" id="b4">四腿</button>
+  </div>
+  <div class="metrics" id="trigMetrics"></div>
+  <div class="card" id="trigCard"></div>
+  <div id="pnl"></div>
+  <div class="card" id="legs"></div>
+  <div class="card note">历史回测回撤参考：三腿 IV&gt;25% ≈ <strong>20.5%</strong>（约¥35万）；四腿封顶 ≈ <strong>¥432,793（41.6%）</strong>。</div>
+</section>
+<script>
+/* MO 策略盘口（朋友参考页）：只含原看板「策略盘口」页内容；读取同一 quotes.json */
+const PAGE_VER='202612161550';
+const FALLBACK = {
+  asOf:'2026-11-05 10:02 Asia/Shanghai',
+  idx:{name:'中证1000',last:6680.53,chg:168.73,pct:2.59},
+  im:{last:6619.8,bid:0,ask:0,open:0,high:0,low:0,settle:0,time:''},
+  atm:6600,iv:0.35,chain:{}
+};
+let mode='3', snap=JSON.parse(JSON.stringify(FALLBACK)), live=false;
+const fee=16.5, mult=100;
+const STRIKE_OFFS=[-500,-400,-300,-200,-100,0,100,200,300,400,500,600,700,800];
+const EXP={'2611':'2026-11-20','2612':'2026-12-18','2701':'2027-01-15','2702':'2027-02-19','2703':'2027-03-19','2706':'2027-06-18'};
+/** 法定假日（若第三周五撞假则顺延到下一交易日；名单可按交易所安排增补） */
+const EXP_HOLIDAYS=new Set(['2026-01-01','2026-01-02','2027-01-01']);
+/** 到期日 = 第三个周五（EXP 表优先；缺省按规则推算，假日顺延） */
+function expOf(code){
+  if(EXP[code]) return EXP[code];
+  const y=2000+(+code.slice(0,2)), m=+code.slice(2);
+  const first=new Date(Date.UTC(y,m-1,1)); const dow=first.getUTCDay(); // 0=Sun
+  let day=1+((5-dow+7)%7)+14;
+  let iso=`${y}-${String(m).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+  for(let i=0;i<10;i++){
+    const dt=new Date(iso+'T00:00:00Z');
+    const w=dt.getUTCDay();
+    if(w!==0&&w!==6&&!EXP_HOLIDAYS.has(iso)) return iso;
+    dt.setUTCDate(dt.getUTCDate()+1);
+    iso=dt.toISOString().slice(0,10);
+  }
+  return iso;
+}
+function nextMonthCode(code){ let y=+code.slice(0,2), m=+code.slice(2)+1; if(m>12){m=1;y++;} return String(y).padStart(2,'0')+String(m).padStart(2,'0'); }
+/** 剩余交易日：今天(15:00 前)起算到到期日，含到期日；仅排除周末，未排除法定假日（近似） */
+function tradingDaysLeft(code,t){
+  t=t||shanghaiNow();
+  const exp=expOf(code);
+  let d=Date.parse(t.date+'T00:00:00Z'); if(t.hour>=15) d+=86400000;
+  const e=Date.parse(exp+'T00:00:00Z'); let n=0;
+  for(; d<=e; d+=86400000){ const w=new Date(d).getUTCDay(); if(w!==0&&w!==6) n++; }
+  return n;
+}
+/** 近月 = 第一个尚未到期的月份；信号月 = 近月，若剩余交易日 ≤5 则次近月 */
+function pickSignalMonth(t){
+  t=t||shanghaiNow();
+  let near=t.date.slice(2,4)+t.date.slice(5,7);
+  for(let i=0;i<3;i++){
+    const e=expOf(near);
+    if(t.date<e || (t.date===e && t.hour<15)) break;
+    near=nextMonthCode(near);
+  }
+  const days=tradingDaysLeft(near,t);
+  return days<=5?{near,month:nextMonthCode(near),nearDays:days,switched:true}:{near,month:near,nearDays:days,switched:false};
+}
+/** 中金所股指期货合约月份：当月、下月及随后两个季月（3/6/9/12）。到期日 15:00（北京时间）收盘后自动去掉并递补新合约；到期当天仍保留。 */
+function listedFutMonths(t){
+  t=t||shanghaiNow();
+  let near=t.date.slice(2,4)+t.date.slice(5,7);
+  for(let i=0;i<3;i++){
+    const e=expOf(near);
+    if(t.date<e || (t.date===e && t.hour<15)) break;
+    near=nextMonthCode(near);
+  }
+  const months=[near, nextMonthCode(near)];
+  let code=nextMonthCode(months[1]);
+  while(months.length<4){
+    const mo=+code.slice(2);
+    if(mo===3||mo===6||mo===9||mo===12) months.push(code);
+    code=nextMonthCode(code);
+  }
+  return months;
+}
+/** 交易时段累计分钟（9:30–11:30、13:00–15:00，周末不计），用于“交易时间 N 小时前” */
+function tradMin(ts){
+  const m=/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(ts); if(!m) return null;
+  const dn=Math.floor(Date.UTC(+m[1],+m[2]-1,+m[3])/86400000);
+  const wk=Math.floor((dn+3)/7), dow=(dn+3)%7; // 周一=0
+  const idx=wk*5+Math.min(dow,4);
+  const mins=(+m[4])*60+(+m[5]);
+  const cl=(x,a,b)=>Math.max(a,Math.min(b,x));
+  return idx*240+cl(mins-570,0,120)+cl(mins-780,0,120);
+}
+/** IV 连续两小时下行：现在 < 1 小时前 < 2 小时前（交易时间，同一合约月）。 */
+function evalIvDown(hist,month){
+  const h=(hist||[]).filter(e=>e&&e.month===month&&e.iv>0).map(e=>({iv:e.iv,t:e.t,m:tradMin(e.t)})).filter(e=>e.m!=null).sort((a,b)=>a.m-b.m||(a.t<b.t?-1:1));
+  if(!h.length) return {state:'wait',have:0};
+  const cur=h[h.length-1], TOL=10;
+  const near=(target)=>{let best=null; for(const e of h){ if(e===cur) continue; const dd=Math.abs(e.m-target); if(dd<=TOL&&(!best||dd<best.dd)) best={e,dd}; } return best&&best.e;};
+  const p1=near(cur.m-60), p2=near(cur.m-120);
+  const have=cur.m-h[0].m;
+  if(!p1||!p2) return {state:'wait',have,cur};
+  return {state:(cur.iv<p1.iv&&p1.iv<p2.iv)?'ok':'bad',have,cur,p1,p2};
+}
+function yen(n){const neg=n<0;const s=Math.round(Math.abs(n)).toLocaleString('en-US');return (neg?'-':'')+'¥'+s;}
+function fmt(n,d=1){if(n==null||isNaN(n)||n===0) return '—'; return (+n).toFixed(d);}
+function fmt2(n,d=2){if(n==null||isNaN(n)) return '—'; return (+n).toFixed(d);}
+function setMode(m){mode=m;document.getElementById('b3').classList.toggle('on',m==='3');document.getElementById('b4').classList.toggle('on',m==='4');renderStrat();}
+document.getElementById('b3').onclick=()=>setMode('3');
+document.getElementById('b4').onclick=()=>setMode('4');
+document.getElementById('btn').onclick=()=>manualRefresh();
+function shanghaiNow(){
+  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Shanghai',weekday:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).formatToParts(new Date());
+  const g={}; for(const p of parts) if(p.type!=='literal') g[p.type]=p.value;
+  const hour=+g.hour%24, minute=+g.minute, second=+g.second;
+  const mins=hour*60+minute;
+  const wd=g.weekday;
+  const weekday=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(wd);
+  return {hour,minute,second,mins,weekday,date:`${g.year}-${g.month}-${g.day}`,label:`${g.year}-${g.month}-${g.day} ${String(hour).padStart(2,'0')}:${String(minute).padStart(2,'0')}:${String(second).padStart(2,'0')}`};
+}
+/** CFFEX equity index futures: 09:30-11:30, 13:00-15:00; auction 09:25-09:30; no night session. */
+function sessionMode(){
+  const t=shanghaiNow();
+  if(t.weekday===0||t.weekday===6) return {mode:'off', reason:'周末休市', t};
+  if(t.mins>=9*60 && t.mins<9*60+30) return {mode:'index', reason:'9:00–9:30 仅刷指数', t};
+  if((t.mins>=9*60+30 && t.mins<11*60+30) || (t.mins>=13*60 && t.mins<15*60)) return {mode:'full', reason:'交易时段全量刷新', t};
+  return {mode:'off', reason:'非交易时段，暂停自动刷新', t};
+}
+
+function parseOpt(s){if(!s) return null; const p=s.split(','); return {bvol:+p[0]||0,bid:+p[1]||0,last:+p[2]||0,ask:+p[3]||0,svol:+p[4]||0};}
+function parseFut(s){if(!s) return null; const p=s.split(',');
+  return {open:+p[0]||0,high:+p[1]||0,low:+p[2]||0,last:+p[3]||0,settle:+p[14]||0,prev:+p[14]||0,bid:+p[16]||0,ask:+p[26]||0,time:((p[36]||'')+' '+(p[37]||'')).trim()};}
+function parseIdx(s){if(!s) return null; const p=s.split(','); return {name:p[0], last:+p[1]||0, chg:+p[2]||0, pct:+p[3]||0};}
+/** 第一页信号用：次近月/信号月链与 IM；quotes.json 无 signal* 字段时回退到旧字段（近月） */
+function sigOf(){
+  if(snap.sig) return snap.sig;
+  return {month:'2611',exp:expOf('2611'),im:snap.im||{},atm:snap.atm,iv:snap.iv,chain:snap.chain||{},hist:[],near:'2611',nearDays:null,switched:false,fallback:true};
+}
+function sigOpt(cp,k){const S=sigOf(); return (S.chain&&S.chain[(cp==='P'?'P':'C')+k])||null;}
+function daysLeft(code){
+  const exp=expOf(code); if(!exp) return 0;
+  const e=new Date(exp+'T15:00:00+08:00');
+  const now=new Date();
+  return Math.max(0, Math.ceil((e-now)/86400000));
+}
+
+function suggestLegs(c){
+  if(mode==='3'){
+    return [
+      {side:'short',cp:'P',k:c.atm-100,px:c.sp.bid,label:'卖 Put'},
+      {side:'long', cp:'P',k:c.atm-500,px:c.lp.ask,label:'买 Put'},
+      {side:'short',cp:'C',k:c.atm+300,px:c.sc3.bid,label:'卖 Call'},
+    ];
+  }
+  return [
+    {side:'short',cp:'P',k:c.atm-100,px:c.sp.bid,label:'卖 Put'},
+    {side:'long', cp:'P',k:c.atm-500,px:c.lp.ask,label:'买 Put'},
+    {side:'short',cp:'C',k:c.atm+400,px:c.sc4.bid,label:'卖 Call'},
+    {side:'long', cp:'C',k:c.atm+800,px:c.lc4.ask,label:'买 Call'},
+  ];
+}
+function isSug(cp,k,c){
+  return suggestLegs(c).some(L=>L.cp===cp && L.k===k);
+}
+
+function strikeListed(chain,cp,k){
+  const o=chain&&chain[(cp==='P'?'P':'C')+k];
+  if(!o||typeof o!=='object') return false;
+  return ['bid','ask','last','settle'].some(f=>(+o[f]||0)>0);
+}
+function ladderCheck(chain,atm){
+  const out={book:'na',book3:'na',book4:'na',missing3:[],missing4:[]};
+  if(!atm||!chain||!Object.keys(chain).length) return out;
+  const a=+atm;
+  const s3=[['P',a-100],['P',a-500],['C',a+300]];
+  const s4=[['P',a-100],['P',a-500],['C',a+400],['C',a+800]];
+  out.missing3=s3.filter(([cp,k])=>!strikeListed(chain,cp,k)).map(([cp,k])=>cp+k);
+  out.missing4=s4.filter(([cp,k])=>!strikeListed(chain,cp,k)).map(([cp,k])=>cp+k);
+  out.book3=out.missing3.length?'fail':'pass';
+  out.book4=out.missing4.length?'fail':'pass';
+  out.book=(out.book3==='pass'&&out.book4==='pass')?'pass':'fail';
+  return out;
+}
+function compute(){
+  const S=sigOf();
+  const atm=S.atm;
+  const sp=sigOpt('P',atm-100)||{bid:0,ask:0};
+  const lp=sigOpt('P',atm-500)||{bid:0,ask:0};
+  const sc3=sigOpt('C',atm+300)||{bid:0,ask:0};
+  const sc4=sigOpt('C',atm+400)||{bid:0,ask:0};
+  const lc4=sigOpt('C',atm+800)||{bid:0,ask:0};
+  const credit3=(sp.bid||0)+(sc3.bid||0)-(lp.ask||0);
+  const credit4=(sp.bid||0)+(sc4.bid||0)-(lp.ask||0)-(lc4.ask||0);
+  const maxWin3=credit3*mult-3*fee, maxLossDown=(400-credit3)*mult+3*fee;
+  const maxWin4=credit4*mult-4*fee, maxLoss4=(400-credit4)*mult+4*fee;
+  const ivOk=S.iv>0.25;
+  const days=tradingDaysLeft(S.month);
+  const daysOk=days>5;
+  // 盘口正常 = 档位宽度够：三腿与四腿建议腿的行权价都必须在信号月链上挂牌且有价格（不用替代档位），与 tools/extra_alert.py 一致
+  const lad=ladderCheck(S.chain||{}, atm);
+  const bookOk=lad.book==='pass';
+  const ivd=evalIvDown(S.hist,S.month);
+  const ivDropChecked=ivd.state!=='wait';
+  const ivDownOk=ivd.state==='ok';
+  const passed=(ivOk?1:0)+(daysOk?1:0)+(bookOk?1:0)+(ivDownOk?1:0);
+  const blocked=ivDropChecked?0:1;
+  const waiting=0;
+  return {atm,sp,lp,sc3,sc4,lc4,credit3,credit4,maxWin3,maxLossDown,maxWin4,maxLoss4,ivOk,days,daysOk,bookOk,lad,ivd,ivDropChecked,ivDownOk,passed,blocked,waiting,S};
+}
+
+function setStatus(extra){
+  const sess=sessionMode();
+  const src=live?'文件行情':'缓存';
+  document.getElementById('status').textContent=`${src} · ${snap.asOf||sess.t.label} · ${sess.reason}${extra?(' · '+extra):''}`;
+}
+
+function switchNote(S){
+  if(!S.switched) return '';
+  return `<div class="note">近月 MO${S.near} 剩余 ≤5 个交易日${S.nearDays!=null?`（${S.nearDays}）`:''}，已切换至次近月 MO${S.month}</div>`;
+}
+function renderVol(S){
+  const hv=snap.hv||null;
+  const pc=x=>(x!=null&&isFinite(x))?(x*100).toFixed(1)+'%':'—';
+  const sp=(a,b)=>{ if(a==null||b==null||!isFinite(a)||!isFinite(b)) return {t:'—',cls:''}; const d=(a-b)*100; return {t:(d>=0?'+':'')+d.toFixed(1)+' 点',cls:d>=0?'win':'loss'}; };
+  const iv=S.iv;
+  const s20=sp(iv,hv&&hv.hv20), sL=sp(iv,hv&&hv.live20);
+  document.getElementById('volCard').innerHTML=`
+    <div class="k">隐波 vs 实波（中证1000）</div>
+    <div class="grid2" style="margin-top:6px">
+      <div class="card"><div class="k">隐含波动率 IV · MO${S.month}</div><div class="v">${pc(iv)}</div><div class="tiny">ATM ${S.atm}</div></div>
+      <div class="card"><div class="k">实际波动率 HV20</div><div class="v">${pc(hv&&hv.hv20)}</div><div class="tiny">含今日实时 ${pc(hv&&hv.live20)}</div></div>
+    </div>
+    <div class="row"><span>HV5 / HV10 / HV20（收盘价）</span><span>${pc(hv&&hv.hv5)} / ${pc(hv&&hv.hv10)} / ${pc(hv&&hv.hv20)}</span></div>
+    <div class="row"><span>含今日实时 HV5 / HV10 / HV20</span><span>${pc(hv&&hv.live5)} / ${pc(hv&&hv.live10)} / ${pc(hv&&hv.live20)}</span></div>
+    <div class="row"><span>IV − HV20（隐波溢价）</span><strong class="${s20.cls}">${s20.t}</strong></div>
+    <div class="row"><span>IV − 实时 HV20</span><strong class="${sL.cls}">${sL.t}</strong></div>
+    <div class="note">HV = 中证1000 日线收盘价对数收益的标准差 ×√252${hv&&hv.asOfDate?`，收盘数据截至 ${hv.asOfDate}`:''}；“含今日实时”把当前指数价当作今天的收盘。IV 高于 HV 表示期权相对近期实际波动偏贵（对卖方有利），反之偏便宜。仅供参考，不计入开仓条件。</div>`;
+}
+function renderStrat(){
+  const c=compute(); const S=c.S; const idx=snap.idx||{}; const im=S.im||snap.im||{};
+  setStatus();
+  const chgCls=(idx.pct||0)>=0?'up':'down';
+  document.getElementById('mkt').innerHTML=`
+    <div class="card"><div class="k">中证1000 指数（000852 现货）</div><div class="v">${fmt(idx.last,2)}</div>
+      <div class="tiny chg ${chgCls}">${(idx.chg>=0?'+':'')+fmt(idx.chg,2)} · ${(idx.pct>=0?'+':'')+fmt(idx.pct,2)}%</div></div>
+    <div class="card"><div class="k">ATM 隐含波动率 · MO${S.month}</div><div class="v">${(S.iv*100).toFixed(1)}%</div>
+      <div class="tiny">ATM ${c.atm} · IM${S.month} ${fmt(im.last,1)}</div></div>`;
+  renderVol(S);
+  document.getElementById('fut').innerHTML=`
+    <h2>期货 IM${S.month}</h2>
+    <div class="row"><span>最新</span><strong>${fmt(im.last,1)}</strong></div>
+    <div class="row"><span>买一 / 卖一</span><span>${fmt(im.bid,1)} / ${fmt(im.ask,1)}</span></div>
+    <div class="row"><span>开 / 高 / 低</span><span>${fmt(im.open,1)} / ${fmt(im.high,1)} / ${fmt(im.low,1)}</span></div>
+    <div class="row"><span>结算参考</span><span>${fmt(im.settle,1)}</span></div>
+    <div class="note">${im.time||snap.asOf||''}</div>`;
+  let rows='';
+  for(const off of STRIKE_OFFS){
+    const k=c.atm+off; const p=sigOpt('P',k), call=sigOpt('C',k);
+    const cls=k===c.atm?'atm':'';
+    const pCls=isSug('P',k,c)?'sug-p':'';
+    const cCls=isSug('C',k,c)?'sug-c':'';
+    const pTag=isSug('P',k,c)?(suggestLegs(c).find(L=>L.cp==='P'&&L.k===k).side==='short'?' 卖P':' 买P'):'';
+    const cTag=isSug('C',k,c)?(suggestLegs(c).find(L=>L.cp==='C'&&L.k===k).side==='short'?' 卖C':' 买C'):'';
+    rows+=`<tr class="${cls}"><td>${k}${k===c.atm?' ★':''}${pTag||cTag?`<span class="tag">${[pTag,cTag].filter(Boolean).join(' · ').trim()}</span>`:''}</td>
+      <td class="${pCls}">${p?fmt(p.bid,1):'—'}</td><td class="${pCls}">${p?fmt(p.last,1):'—'}</td><td class="${pCls}">${p?fmt(p.ask,1):'—'}</td>
+      <td class="${cCls}">${call?fmt(call.bid,1):'—'}</td><td class="${cCls}">${call?fmt(call.last,1):'—'}</td><td class="${cCls}">${call?fmt(call.ask,1):'—'}</td></tr>`;
+  }
+  document.getElementById('chainCard').innerHTML=`
+    <h2>期权链 MO${S.month}</h2>
+    ${switchNote(S)}
+    <div class="tiny">围绕 ATM；<span class="sug">红色</span>为建议开仓腿（注明 买/卖 · Call/Put）。左 Put · 右 Call</div>
+    <div class="scrollx"><table class="chain"><thead><tr><th>行权价</th><th>P买</th><th>P最新</th><th>P卖</th><th>C买</th><th>C最新</th><th>C卖</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  document.getElementById('trigMetrics').innerHTML=`
+    <div class="card"><div class="k">已满足</div><div class="v win">${c.passed}</div></div>
+    <div class="card"><div class="k">未核实</div><div class="v warn">${c.blocked}</div></div>
+    <div class="card"><div class="k">待确认</div><div class="v warn">${c.waiting}</div></div>`;
+  const lad=c.lad||{book:'na',missing3:[],missing4:[]};
+  const bookDot=lad.book==='pass'?'ok':(lad.book==='fail'?'bad':'wait');
+  const bookPill=bookDot, bookTxt=lad.book==='pass'?'已过':(lad.book==='fail'?'未过':'未核实');
+  const miss3=(lad.missing3||[]).join('、'), miss4=(lad.missing4||[]).join('、');
+  const bookNote=lad.book==='na' ? 'MO'+S.month+' 期权链暂无数据，无法核对档位'
+    : lad.book==='pass' ? 'MO'+S.month+' 三腿（卖P '+(c.atm-100)+' / 买P '+(c.atm-500)+' / 卖C '+(c.atm+300)+'）与四腿（卖P '+(c.atm-100)+' / 买P '+(c.atm-500)+' / 卖C '+(c.atm+400)+' / 买C '+(c.atm+800)+'）的行权价均已挂牌'
+    : 'MO'+S.month+' 建议腿行权价未挂牌：'+[miss3?'三腿缺 '+miss3:'', miss4?'四腿缺 '+miss4:''].filter(Boolean).join('；')+'（档位宽度不够）';
+  const ivPill=c.ivOk?'ok':'bad', ivDot=c.ivOk?'ok':'bad', ivTxt=c.ivOk?'已过':'未过';
+  const dPill=c.daysOk?'ok':'bad', dDot=c.daysOk?'ok':'bad', dTxt=c.daysOk?'已过':'未过';
+  let conclusion;
+  const core=c.ivOk && c.daysOk && c.bookOk;
+  if(core && c.ivDownOk){
+    conclusion=`实时 4 条全部满足（IV / 剩余日 / 盘口 / IV 连降），可视为开仓信号。`;
+  } else if(core && !c.ivDropChecked){
+    conclusion=`实时 4 条里过了 ${c.passed} 条（IV / 剩余日 / 盘口）。IV 连降数据积累中、尚未核实，接近可开仓，但不宜当作完整信号。`;
+  } else if(core){
+    conclusion=`实时 4 条里过了 ${c.passed} 条（IV / 剩余日 / 盘口）。IV 未连续两小时下行，暂不算开仓信号。`;
+  } else {
+    conclusion=`实时 4 条里过了 ${c.passed} 条，核心条件未齐，暂不算开仓信号。`;
+  }
+  const ivd=c.ivd, pc=x=>(x.iv*100).toFixed(1)+'%';
+  let ivdDot,ivdPill,ivdTxt,ivdNote;
+  if(ivd.state==='ok'){ ivdDot='ok';ivdPill='ok';ivdTxt='已过'; ivdNote=`MO${S.month} ATM IV：${pc(ivd.p2)}(2h前) → ${pc(ivd.p1)}(1h前) → ${pc(ivd.cur)}(现在)`; }
+  else if(ivd.state==='bad'){ ivdDot='bad';ivdPill='bad';ivdTxt='未过'; ivdNote=`MO${S.month} ATM IV：${pc(ivd.p2)}(2h前) → ${pc(ivd.p1)}(1h前) → ${pc(ivd.cur)}(现在)，未连续下行`; }
+  else { ivdDot='bad';ivdPill='bad';ivdTxt='未核实'; ivdNote=`数据积累中：MO${S.month} 的 IV 记录约 ${Math.round(ivd.have||0)} 分钟交易时间，需 ≥120 分钟且含 1h/2h 前的点（交易时间 9:30–11:30、13:00–15:00，隔夜接续）`; }
+  document.getElementById('trigCard').innerHTML=`
+    <div class="k">开仓条件（实时 · 信号月 MO${S.month}）</div>
+    ${S.switched?`<div class="note">${switchNote(S).replace(/<[^>]+>/g,'')}</div>`:''}
+    <div class="trig"><div class="trig-head"><span class="dot ${ivDot}"></span><span>IV &gt; 25%</span><span class="pill ${ivPill}">${ivTxt}</span></div><div class="note">MO${S.month} ATM IV ≈ ${(S.iv*100).toFixed(1)}%</div></div>
+    <div class="trig"><div class="trig-head"><span class="dot ${dDot}"></span><span>剩余交易日 &gt; 5</span><span class="pill ${dPill}">${dTxt}</span></div><div class="note">MO${S.month} → ${expOf(S.month)} · 剩余约 ${c.days} 个交易日（仅排除周末）</div></div>
+    <div class="trig"><div class="trig-head"><span class="dot ${bookDot}"></span><span>信号月盘口正常（档位宽度）</span><span class="pill ${bookPill}">${bookTxt}</span></div><div class="note">${bookNote}</div></div>
+    <div class="trig"><div class="trig-head"><span class="dot ${ivdDot}"></span><span>IV 连续两小时下行</span><span class="pill ${ivdPill}">${ivdTxt}</span></div><div class="note">${ivdNote}</div></div>
+    <div class="note"><strong>结论：</strong>${conclusion}</div>
+    <div class="note">止盈封锁 / 叠加组数仅回测使用，实时跟进不计。</div>`;
+  if(mode==='3'){
+    document.getElementById('pnl').innerHTML=`
+      <div class="card"><div class="k">最多能赚</div><div class="v win">${yen(c.maxWin3)}</div><div class="note">权利金 ${c.credit3.toFixed(1)} 点</div></div>
+      <div class="card"><div class="k">下行最差</div><div class="v loss">${yen(c.maxLossDown)}</div></div>
+      <div class="card"><div class="k">上行最差</div><div class="v loss">不封顶</div></div>`;
+  } else {
+    document.getElementById('pnl').innerHTML=`
+      <div class="card"><div class="k">最多能赚</div><div class="v win">${yen(c.maxWin4)}</div><div class="note">权利金 ${c.credit4.toFixed(1)} 点</div></div>
+      <div class="card"><div class="k">两侧最差</div><div class="v loss">${yen(c.maxLoss4)}</div></div>`;
+  }
+  const legs=suggestLegs(c);
+  document.getElementById('legs').innerHTML=`
+    <div class="k">建议结构 · MO${S.month} · IM${S.month} ${fmt(im.last,1)} · ATM ${c.atm} <span class="tag">红字=建议开仓</span></div>
+    ${legs.map(L=>`<div class="row suggest"><span>${L.label} ${L.k} <span class="tiny">(${L.side==='short'?'short':'long'} ${L.cp==='C'?'Call':'Put'})</span></span><span>${fmt(L.px,1)}</span></div>`).join('')}
+    <div class="row"><span>保守权利金</span><strong>${(mode==='3'?c.credit3:c.credit4).toFixed(1)} 点</strong></div>`;
+}
+
+
+async function pullQuotes(){
+  const r=await fetch('quotes.json?_='+Date.now(),{cache:'no-store'});
+  if(!r.ok) throw new Error('HTTP '+r.status);
+  const d=await r.json();
+  if(!d||!d.im) throw new Error('empty');
+  snap={
+    asOf:d.asOf||shanghaiNow().label,
+    idx:d.idx||snap.idx,
+    im:d.im||snap.im,
+    atm:d.atm||snap.atm,
+    iv:(d.iv!=null?d.iv:snap.iv),
+    chain:d.chain||{},
+    near:d.nearMonth||null
+  };
+  snap.hv=d.hv||null;
+  if(d.signalMonth && d.signalChain && d.signalIm){
+    snap.sig={month:d.signalMonth,exp:d.signalExp||expOf(d.signalMonth),im:d.signalIm,atm:d.signalAtm||snap.atm,iv:(d.signalIv!=null?d.signalIv:snap.iv),
+      chain:d.signalChain,hist:Array.isArray(d.ivHist)?d.ivHist:[],near:d.nearMonth||d.signalMonth,nearDays:(d.nearDaysLeft!=null?d.nearDaysLeft:null),switched:!!d.signalSwitched};
+  } else {
+    snap.sig=null;
+  }
+  live=true;
+  renderStrat();
+}
+let timer=null;
+async function smartRefresh(forceFull){
+  const sess=sessionMode();
+  const btn=document.getElementById('btn');
+  try{
+    if(btn){ btn.disabled=true; btn.textContent='刷新中…'; }
+    await pullQuotes();
+    if(sess.mode==='off' && !forceFull) setStatus('非交易时段 · 已读最新文件');
+  }catch(e){
+    live=false;
+    document.getElementById('status').textContent='拉取失败（'+((e&&e.message)||'error')+'）· 仍显示缓存 '+ (snap.asOf||'');
+    renderStrat();
+  }finally{
+    if(btn){ btn.disabled=false; btn.textContent='刷新'; }
+  }
+}
+function manualRefresh(){
+  const btn=document.getElementById('btn');
+  if(btn){ btn.disabled=true; btn.textContent='刷新中…'; }
+  location.replace(location.pathname + '?v=' + PAGE_VER + '&t=' + Date.now());
+}
+function seedFallbackChain(){
+  const base={P6500:{bvol:7,bid:137.8,last:137.6,ask:138.6,svol:2},P6100:{bvol:10,bid:38.4,last:38.6,ask:38.6,svol:6},C6900:{bvol:15,bid:79.0,last:80.2,ask:80.2,svol:4},C7000:{bvol:3,bid:57.2,last:57.4,ask:57.6,svol:11},C7400:{bvol:18,bid:12.8,last:13.2,ask:13.0,svol:1}};
+  FALLBACK.chain=base; snap.chain=JSON.parse(JSON.stringify(base));
+}
+seedFallbackChain();
+renderStrat();
+smartRefresh(false);
+if(timer) clearInterval(timer);
+timer=setInterval(()=>{ const s=sessionMode(); if(s.mode!=='off') smartRefresh(false); else setStatus(); }, 300000);
+setInterval(()=>{ if(sessionMode().mode==='off') setStatus(); }, 60000);
+</script>
+</body>
+</html>
