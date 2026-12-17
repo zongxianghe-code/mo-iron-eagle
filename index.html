@@ -768,49 +768,72 @@ function sideTpPairs(){
 }
 function sideTpStatus(){ return sideTpPairs().pairs; }
 function leftoverLabel(it){ return (it.leg.side==='short'?'卖':'买')+' '+it.leg.cp+it.leg.strike+(it.qty!==(it.leg.qty||1) || it.qty>1 ? ' ×'+it.qty : ''); }
+/* 单边止盈页：自动跟随所有仍有剩余腿的月份（POSITION + EXTRA_POSITIONS；无剩余腿的月份不显示）。
+ * 公式与 tools/side_alert.py 一致：
+ *  已兑现进度 = 浮动 / 该组开仓净收 =（开仓净收 − 当前组价值）/ 开仓净收；≥80% 提醒，回落到 75% 以下重新武装；
+ *  Put 组另有止损进度 = max(0, −浮动) / 最大亏损，最大亏损 = 400×乘数×手数 − 开仓净收×乘数；≥60% 提醒，回落到 55% 以下重新武装；
+ *  Call 组与未配对腿没有止损；未配对腿只列出，不提醒。配对只在同一月份内进行。 */
+const PUT_STOP=0.60, PUT_STOP_REARM=0.55, SIDE_TP_REARM=SIDE_TP-0.05;
+function tpOpenBooks(){
+  const list=[];
+  if(POSITION.legs.length) list.push({code:POSITION.code,month:posMonthCode(),mult:POSITION.mult,legs:POSITION.legs,getQ:(cp,k)=>getOpt(cp,k)});
+  for(const B of extraBooks()){ const m=codeMonth(B.code); list.push({code:B.code,month:m,mult:B.mult||100,legs:B.legs,getQ:(cp,k)=>extraOpt(m,cp,k)}); }
+  return list;
+}
 function renderSideTp(){
   const el=document.getElementById('sideTpCard'); if(!el) return;
-  const {pairs, leftover}=sideTpPairs();
-  const thr=Math.round(SIDE_TP*100);
-  const metN=pairs.filter(P=>P.met).length;
-  const badge=document.getElementById('tabTpBadge');
-  if(badge){ if(metN>0){ badge.textContent=String(metN); badge.classList.add('on'); } else { badge.textContent=''; badge.classList.remove('on'); } }
-  el.className='card sidecard'+(metN?' met':'');
-  if(!pairs.length && !leftover.length){ el.innerHTML=`<h2>单边止盈提醒（${thr}%）</h2><div class="note">当前无持仓</div>`; renderSideTpLog(); return; }
-  const boxes=pairs.map(P=>{
-    const qTxt=P.qty>1?(' ×'+P.qty):'';
-    if(P.state==='na') return `<div class="sidebox"><div class="row"><span><strong>${P.name}</strong><span class="tiny">${qTxt} · ${P.id}</span></span><span class="sidebadge">无净收，不适用</span></div>
-      <div class="tiny">开仓净收 ${P.creditPts.toFixed(1)} 点 ≈ ${yen(P.creditYen)}</div></div>`;
-    if(P.state==='missing') return `<div class="sidebox"><div class="row"><span><strong>${P.name}</strong><span class="tiny">${qTxt} · ${P.id}</span></span><span class="sidebadge">行情缺失，暂不判断</span></div>
-      <div class="tiny">缺行情：${P.missing.join(', ')}</div></div>`;
-    const pill=P.met?`<span class="sidebadge met">已达 ${thr}%，可考虑平掉这一组</span>`:`<span class="sidebadge">未达 ${thr}%</span>`;
-    const cls=P.floatingYen>=0?'win':'loss';
-    const gap=P.met?`已超目标 ${yen(-P.gapYen)}`:`距目标还差 ${yen(P.gapYen)}`;
-    return `<div class="sidebox"><div class="row"><span><strong>${P.name}</strong><span class="tiny">${qTxt} · ${P.id}</span></span>${pill}</div>
+  const thr=Math.round(SIDE_TP*100), stopThr=Math.round(PUT_STOP*100);
+  const books=tpOpenBooks();
+  let metN=0, stopN=0; const parts=[];
+  for(const B of books){
+    const {pairs, leftover}=sideTpPairsOf(B.legs,B.getQ,B.mult);
+    const boxes=pairs.map(P=>{
+      const head=`<span><strong>${B.code} · ${P.name}</strong><span class="tiny"> · ${P.id}${P.qty>1?' ×'+P.qty:''}</span></span>`;
+      if(P.state==='na') return `<div class="sidebox"><div class="row">${head}<span class="sidebadge">无净收，不适用</span></div>
+        <div class="tiny">开仓净收 ${P.creditPts.toFixed(1)} 点 ≈ ${yen(P.creditYen)}</div></div>`;
+      if(P.state==='missing') return `<div class="sidebox"><div class="row">${head}<span class="sidebadge">行情缺失，暂不判断</span></div>
+        <div class="tiny">缺行情：${P.missing.join(', ')}</div></div>`;
+      if(P.met) metN++;
+      const pill=P.met?`<span class="sidebadge met">已达 ${thr}%，可考虑平掉这一组</span>`:`<span class="sidebadge">未达 ${thr}%</span>`;
+      const cls=P.floatingYen>=0?'win':'loss';
+      const gap=P.met?`已超目标 ${yen(-P.gapYen)}`:`距目标还差 ${yen(P.gapYen)}`;
+      let stopHtml='';
+      if(P.cp==='P'){
+        const maxLoss=SIDE_TP_WIDTH*B.mult*P.qty-P.creditYen;
+        if(P.creditYen>0 && maxLoss>0){
+          const lr=Math.max(0,-P.floatingYen)/maxLoss, hit=P.floatingYen<=-PUT_STOP*maxLoss+1e-9;
+          if(hit) stopN++;
+          stopHtml=`<div class="row"><span>止损进度（浮亏 / 最大亏损 ${yen(maxLoss)}）</span><strong class="${hit?'loss':''}">${(lr*100).toFixed(1)}%</strong></div>
+          <div class="row"><span>止损线（${stopThr}%，回落到 ${Math.round(PUT_STOP_REARM*100)}% 以下重新武装）</span><strong class="${hit?'loss':''}">浮亏 ${yen(PUT_STOP*maxLoss)} · ${hit?'已触发止损提醒':'未触发'}</strong></div>`;
+        } else stopHtml=`<div class="row"><span>止损进度</span><span>不适用</span></div>`;
+      } else stopHtml=`<div class="row"><span>止损</span><span class="tiny">Call 组不设止损</span></div>`;
+      return `<div class="sidebox"><div class="row">${head}${pill}</div>
       <div class="row"><span>开仓净收（预计盈利）</span><strong>${P.creditPts.toFixed(1)} 点 ≈ ${yen(P.creditYen)}</strong></div>
       <div class="row"><span>当前浮动</span><strong class="${cls}">${yen(P.floatingYen)}</strong></div>
-      <div class="row"><span>已兑现进度</span><strong class="${cls}">${(P.pct*100).toFixed(1)}%</strong></div>
+      <div class="row"><span>已兑现进度（止盈 ${thr}%，回落到 ${Math.round(SIDE_TP_REARM*100)}% 以下重新武装）</span><strong class="${cls}">${(P.pct*100).toFixed(1)}%</strong></div>
       <div class="row"><span>目标（${thr}%）</span><strong>${yen(P.targetYen)}</strong></div>
-      <div class="row"><span>距离目标</span><strong class="${P.met?'win':''}">${gap}</strong></div></div>`;
-  }).join('');
-  let leftHtml='';
-  if(leftover.length){
-    const rows=leftover.map(it=>{
-      const L=it.leg, mk=markOf(getOpt(L.cp,L.strike));
-      let pnlTxt='—', cls='';
-      if(mk!=null){
-        const yenV=(L.side==='short'?(L.entry-mk):(mk-L.entry))*it.qty*POSITION.mult;
-        cls=yenV>=0?'win':'loss'; pnlTxt=yen(yenV);
-      }
-      return `<div class="row"><span>${leftoverLabel(it)}</span><span>开 ${L.entry.toFixed(1)} · 最新 ${mk==null?'—':mk.toFixed(1)} · <strong class="${cls}">${pnlTxt}</strong></span></div>`;
+      <div class="row"><span>距离目标</span><strong class="${P.met?'win':''}">${gap}</strong></div>
+      ${stopHtml}</div>`;
     }).join('');
-    leftHtml=`<div class="sidebox"><div class="k">未配对（行权价相差不是 400，无本组净收，不按 ${thr}% 提醒）</div>${rows}</div>`;
+    let leftHtml='';
+    if(leftover.length){
+      const rows=leftover.map(it=>{
+        const L=it.leg, mk=markOf(B.getQ(L.cp,L.strike));
+        const v=mk==null?null:(L.side==='short'?(L.entry-mk):(mk-L.entry))*it.qty*B.mult;
+        return `<div class="row"><span>${B.code} · ${leftoverLabel(it)}</span><span>开 ${L.entry.toFixed(1)} · 最新 ${mk==null?'—':mk.toFixed(1)} · <strong class="${v==null?'':(v>=0?'win':'loss')}">${v==null?'—':yen(v)}</strong></span></div>`;
+      }).join('');
+      leftHtml=`<div class="sidebox"><div class="k">未配对（行权价相差不是 400，或一空一多方向不符，不按 ${thr}% 提醒，也不设止损）</div>${rows}</div>`;
+    }
+    parts.push(`<h2>${B.code} 单边止盈提醒（${thr}%）</h2>${boxes||'<div class="note">没有相差 400 的空+多组合</div>'}${leftHtml}`);
   }
-  el.innerHTML=`<h2>单边止盈提醒（${thr}%）</h2>${boxes||'<div class="note">没有相差 400 的空+多组合</div>'}${leftHtml}
-    <div class="tiny">${POSITION.code}：每组＝同一类型、相差 ${SIDE_TP_WIDTH} 点的一空一多（Put 空头行权价比多头高 400，Call 多头比空头高 400）。浮动＝（卖腿开仓价−最新价 + 买腿最新价−开仓价）×手数×${POSITION.mult}，未扣手续费；用最新价（无则买卖中价）。达到后只是提醒，是否平仓你自己定。</div>`;
-  renderExtraSideTp();
+  const badge=document.getElementById('tabTpBadge');
+  if(badge){ const n=metN+stopN; if(n>0){ badge.textContent=String(n); badge.classList.add('on'); } else { badge.textContent=''; badge.classList.remove('on'); } }
+  el.className='card sidecard'+(metN?' met':'');
+  const body=books.length?parts.join('<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">'):`<h2>单边止盈提醒（${thr}%）</h2><div class="note">当前无持仓</div>`;
+  el.innerHTML=body+`<div class="tiny">自动跟随所有仍有剩余腿的月份${books.length?'（当前：'+books.map(B=>B.code).join('、')+'）':''}；已全部平仓的月份不再显示。每组＝同一月份、同一类型、相差 ${SIDE_TP_WIDTH} 点的一空一多（Put 空头行权价比多头高 400，Call 多头比空头高 400），不跨月份配对。已兑现进度＝（开仓净收 − 当前组价值）/ 开仓净收，浮动＝（卖腿开仓价−最新价 + 买腿最新价−开仓价）×手数×100，未扣手续费；用该月份自身行情的最新价（无则买卖中价）。Put 组止损进度＝浮亏 / 最大亏损（400×100×手数 − 开仓净收），${stopThr}% 提醒；Call 组与未配对腿不设止损。达到后只是提醒，是否平仓你自己定。</div>`;
   renderSideTpLog();
 }
+function renderExtraSideTp(){ /* 已合并进 renderSideTp */ }
 function renderSideTpLog(){
   const el=document.getElementById('sideTpLog'); if(!el) return;
   const log=(typeof SIDE_TP_LOG!=='undefined'&&Array.isArray(SIDE_TP_LOG))?SIDE_TP_LOG:[];
@@ -1359,7 +1382,7 @@ function renderMargin(){
   el.innerHTML=h;
 }
 
-const APP_VER='202612172221';
+const APP_VER='202612180004';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
