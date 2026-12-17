@@ -73,6 +73,27 @@ svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius
 .sidebadge.met{background:var(--win);color:#04140c}
 .sidecard.met{border-color:var(--win);box-shadow:0 0 0 1px var(--win) inset}
 .sidebox{padding:8px 0 4px;border-bottom:1px dashed var(--line)}.sidebox:last-child{border:0}
+.held-p,.held-c{background:rgba(89,165,255,.16)}
+table.chain td.held-p,table.chain td.held-c{color:#7cc0ff;font-weight:700}
+table.chain td.sug-p.held-p,table.chain td.sug-c.held-c{box-shadow:inset 0 -3px 0 #7cc0ff}
+.htag{display:inline-block;border-radius:6px;padding:1px 5px;font-size:11px;font-weight:700;background:rgba(89,165,255,.22);color:#7cc0ff;margin-left:4px}
+.pbar{position:relative;height:10px;background:#1a2740;border-radius:6px;margin:8px 0 16px}
+.pfill{height:100%;border-radius:6px;background:#59a5ff}
+.pfill.neg{background:var(--loss);opacity:.7}
+.pfill.stop{background:#ffb454}
+.pfill.stop.hit{background:var(--loss)}
+.pline{position:absolute;top:-4px;bottom:-4px;width:2px;background:#fff;opacity:.85}
+.plab{position:absolute;top:12px;transform:translateX(-50%);font-size:10px;color:#cfd8e6;white-space:nowrap}
+.qbtn{display:inline-block;border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:999px;width:22px;height:22px;line-height:20px;text-align:center;font-size:12px;font-weight:700;margin-left:6px;padding:0;cursor:pointer;vertical-align:middle}
+.sum4{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 10px}
+.sum4 .cell{background:#0f1828;border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+.sum4 .cell .k{font-size:11px}
+.sum4 .cell .sv{font-size:16px;font-weight:750;margin-top:3px;overflow-wrap:anywhere}
+table.cmp{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px}
+table.cmp th,table.cmp td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+table.cmp th{color:var(--muted);font-weight:600}
+table.cmp td.same{color:var(--win)}table.cmp td.diff{color:var(--warn)}
+.holdnote{border-color:#3b6ea8}
 </style>
 </head>
 <body>
@@ -90,9 +111,10 @@ svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius
 </div>
 <div class="status" id="status">加载中…</div>
 <button class="refresh" id="btn" type="button">刷新</button>
-<div class="sub" id="sessHint">行情文件约每 5 分钟更新。点刷新会整页重载（躲开桌面图标缓存）。若桌面图标仍是旧版：删掉图标 → Safari 打开链接 → 再添加到主屏幕。</div>
+<div class="sub" id="sessHint" hidden>行情文件约每 5 分钟更新。点刷新会整页重载（躲开桌面图标缓存）。若桌面图标仍是旧版：删掉图标 → Safari 打开链接 → 再添加到主屏幕。</div>
 
 <section class="panel on" id="panelStrat">
+  <div class="card holdnote" id="holdNotice" style="display:none"></div>
   <div class="grid2" id="mkt"></div>
   <div class="card" id="volCard"></div>
   <div class="card" id="fut"></div>
@@ -547,10 +569,18 @@ function compute(){
   return {atm,sp,lp,sc3,sc4,lc4,credit3,credit4,maxWin3,maxLossDown,maxWin4,maxLoss4,ivOk,days,daysOk,bookOk,lad,ivd,ivDropChecked,ivDownOk,passed,blocked,waiting,S};
 }
 
+let hintOpen=false;
 function setStatus(extra){
   const sess=sessionMode();
   const src=live?'文件行情':'缓存';
-  document.getElementById('status').textContent=`${src} · ${snap.asOf||sess.t.label} · ${sess.reason}${extra?(' · '+extra):''}`;
+  const el=document.getElementById('status');
+  const asOfTxt=String(snap.asOf||sess.t.label||'').replace(/\s*Asia\/Shanghai\s*$/,'')+' 北京时间';
+  const ex=(extra && !String(sess.reason||'').includes('非交易时段'))?(' · '+extra):'';
+  el.textContent=`${src} · ${asOfTxt} · ${sess.reason}${ex}`;
+  const qb=document.createElement('button'); qb.type='button'; qb.className='qbtn'; qb.id='hintBtn'; qb.textContent='?';
+  qb.setAttribute('aria-label','刷新与缓存说明'); qb.setAttribute('aria-expanded', hintOpen?'true':'false');
+  qb.onclick=()=>{ hintOpen=!hintOpen; const h=document.getElementById('sessHint'); if(h) h.hidden=!hintOpen; qb.setAttribute('aria-expanded',hintOpen?'true':'false'); };
+  el.appendChild(qb);
 }
 
 function switchNote(S){
@@ -575,7 +605,40 @@ function renderVol(S){
     <div class="row"><span>IV − 实时 HV20</span><strong class="${sL.cls}">${sL.t}</strong></div>
     <div class="note">HV = 中证1000 日线收盘价对数收益的标准差 ×√252${hv&&hv.asOfDate?`，收盘数据截至 ${hv.asOfDate}`:''}；“含今日实时”把当前指数价当作今天的收盘。IV 高于 HV 表示期权相对近期实际波动偏贵（对卖方有利），反之偏便宜。仅供参考，不计入开仓条件。</div>`;
 }
+
+/** 信号月（或其他月份）当前持有的未平仓腿：POSITION 与 EXTRA_POSITIONS 中该月份的腿 */
+function heldLegsOfMonth(month){
+  const out=[];
+  if(posMonthCode()===month) for(const L of POSITION.legs) out.push(L);
+  if(typeof EXTRA_POSITIONS!=='undefined'&&Array.isArray(EXTRA_POSITIONS)) for(const B of EXTRA_POSITIONS){ if(B&&codeMonth(B.code)===month&&B.legs) for(const L of B.legs) out.push(L); }
+  return out;
+}
+function heldTag(L){ return `<span class="htag">持${L.side==='short'?'卖':'买'}${L.cp}${(L.qty||1)>1?'×'+L.qty:''}</span>`; }
+function legTxt(L){ return `${L.side==='short'?'卖':'买'} ${L.cp}${L.strike!=null?L.strike:L.k}${(L.qty||1)>1?' ×'+L.qty:''}`; }
+function renderHoldNotice(){
+  const el=document.getElementById('holdNotice'); if(!el) return;
+  const S=sigOf(), c=compute(), held=heldLegsOfMonth(S.month);
+  if(!held.length){ el.style.display='none'; el.innerHTML=''; return; }
+  el.style.display='';
+  const sug=(m)=>{ const save=mode; mode=m; const L=suggestLegs(c); mode=save; return L; };
+  const s3=sug('3'), s4=sug('4');
+  const heldSorted=[...held].sort((a,b)=>(a.cp===b.cp?0:(a.cp==='P'?-1:1))||a.strike-b.strike);
+  const fmtSug=(arr,cp)=>arr.filter(L=>L.cp===cp).map(legTxt).join('<br>')||'—';
+  const fmtHeld=(cp)=>heldSorted.filter(L=>L.cp===cp).map(L=>`${legTxt(L)} <span class="tiny">@${L.entry}</span>`).join('<br>')||'—';
+  const same=(arr,cp)=>{ const a=arr.filter(L=>L.cp===cp).map(L=>L.side+L.k).sort().join(','), b=heldSorted.filter(L=>L.cp===cp).map(L=>L.side+L.strike).sort().join(','); return a===b; };
+  const credit=held.reduce((a,L)=>a+(L.side==='short'?1:-1)*L.entry*(L.qty||1),0);
+  const row=(lab,cp)=>`<tr><td>${lab}</td><td class="sug">${fmtSug(s3,cp)}</td><td class="sug">${fmtSug(s4,cp)}</td><td style="color:#7cc0ff">${fmtHeld(cp)}</td></tr>
+    <tr><td></td><td class="${same(s3,cp)?'same':'diff'} tiny">${same(s3,cp)?'与持仓一致':'与持仓不同'}</td><td class="${same(s4,cp)?'same':'diff'} tiny">${same(s4,cp)?'与持仓一致':'与持仓不同'}</td><td></td></tr>`;
+  el.innerHTML=`<h2>已持有 MO${S.month} 一组（${held.length} 条腿）</h2>
+    <div class="note" style="margin-top:0">信号月 MO${S.month} 已有持仓（开仓净收 ${credit.toFixed(1)} 点 ≈ ${yen(credit*100)}）。下面的开仓条件与建议结构仅供对照，不代表需要再开一组。</div>
+    <table class="cmp"><thead><tr><th></th><th>三腿建议</th><th>四腿建议</th><th>实际持仓</th></tr></thead><tbody>
+    ${row('Put 侧','P')}
+    ${row('Call 侧','C')}
+    </tbody></table>
+    <div class="tiny" style="margin-top:4px">建议按当前 ATM ${c.atm} 计算；实际持仓为成交记录。</div>`;
+}
 function renderStrat(){
+  renderHoldNotice();
   const c=compute(); const S=c.S; const idx=snap.idx||{}; const im=S.im||snap.im||{};
   setStatus();
   const chgCls=(idx.pct||0)>=0?'up':'down';
@@ -596,18 +659,21 @@ function renderStrat(){
   for(const off of STRIKE_OFFS){
     const k=c.atm+off; const p=sigOpt('P',k), call=sigOpt('C',k);
     const cls=k===c.atm?'atm':'';
-    const pCls=isSug('P',k,c)?'sug-p':'';
-    const cCls=isSug('C',k,c)?'sug-c':'';
+    const held=heldLegsOfMonth(S.month);
+    const hP=held.filter(L=>L.cp==='P'&&L.strike===k), hC=held.filter(L=>L.cp==='C'&&L.strike===k);
+    const pCls=[isSug('P',k,c)?'sug-p':'', hP.length?'held-p':''].filter(Boolean).join(' ');
+    const cCls=[isSug('C',k,c)?'sug-c':'', hC.length?'held-c':''].filter(Boolean).join(' ');
     const pTag=isSug('P',k,c)?(suggestLegs(c).find(L=>L.cp==='P'&&L.k===k).side==='short'?' 卖P':' 买P'):'';
     const cTag=isSug('C',k,c)?(suggestLegs(c).find(L=>L.cp==='C'&&L.k===k).side==='short'?' 卖C':' 买C'):'';
-    rows+=`<tr class="${cls}"><td>${k}${k===c.atm?' ★':''}${pTag||cTag?`<span class="tag">${[pTag,cTag].filter(Boolean).join(' · ').trim()}</span>`:''}</td>
+    const hTags=[...hP.map(L=>heldTag(L)),...hC.map(L=>heldTag(L))].join('');
+    rows+=`<tr class="${cls}"><td>${k}${k===c.atm?' ★':''}${pTag||cTag?`<span class="tag">${[pTag,cTag].filter(Boolean).join(' · ').trim()}</span>`:''}${hTags}</td>
       <td class="${pCls}">${p?fmt(p.bid,1):'—'}</td><td class="${pCls}">${p?fmt(p.last,1):'—'}</td><td class="${pCls}">${p?fmt(p.ask,1):'—'}</td>
       <td class="${cCls}">${call?fmt(call.bid,1):'—'}</td><td class="${cCls}">${call?fmt(call.last,1):'—'}</td><td class="${cCls}">${call?fmt(call.ask,1):'—'}</td></tr>`;
   }
   document.getElementById('chainCard').innerHTML=`
     <h2>期权链 MO${S.month}</h2>
     ${switchNote(S)}
-    <div class="tiny">围绕 ATM；<span class="sug">红色</span>为建议开仓腿（注明 买/卖 · Call/Put）。左 Put · 右 Call</div>
+    <div class="tiny">围绕 ATM；<span class="sug">红色</span>为建议开仓腿（注明 买/卖 · Call/Put）。左 Put · 右 Call。<span style="color:#7cc0ff">蓝色底 / 持卖、持买角标</span>＝当前持有的腿。</div>
     <div class="scrollx"><table class="chain"><thead><tr><th>行权价</th><th>P买</th><th>P最新</th><th>P卖</th><th>C买</th><th>C最新</th><th>C卖</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   document.getElementById('trigMetrics').innerHTML=`
     <div class="card"><div class="k">已满足</div><div class="v win">${c.passed}</div></div>
@@ -780,6 +846,10 @@ function tpOpenBooks(){
   for(const B of extraBooks()){ const m=codeMonth(B.code); list.push({code:B.code,month:m,mult:B.mult||100,legs:B.legs,getQ:(cp,k)=>extraOpt(m,cp,k)}); }
   return list;
 }
+function progBar(ratio,line,kind,hit){
+  const w=Math.max(0,Math.min(1,ratio))*100;
+  return `<div class="pbar"><div class="pfill ${kind||''}${ratio<0?' neg':''}${hit?' hit':''}" style="width:${w.toFixed(1)}%"></div><i class="pline" style="left:${(line*100).toFixed(0)}%"></i><span class="plab" style="left:${(line*100).toFixed(0)}%">${Math.round(line*100)}%</span></div>`;
+}
 function renderSideTp(){
   const el=document.getElementById('sideTpCard'); if(!el) return;
   const thr=Math.round(SIDE_TP*100), stopThr=Math.round(PUT_STOP*100);
@@ -788,7 +858,7 @@ function renderSideTp(){
   for(const B of books){
     const {pairs, leftover}=sideTpPairsOf(B.legs,B.getQ,B.mult);
     const boxes=pairs.map(P=>{
-      const head=`<span><strong>${B.code} · ${P.name}</strong><span class="tiny"> · ${P.id}${P.qty>1?' ×'+P.qty:''}</span></span>`;
+      const head=`<span><strong>${B.code} · ${P.name}</strong><span class="tiny" style="white-space:nowrap"> · ${P.id}${P.qty>1?' ×'+P.qty:''}</span></span>`;
       if(P.state==='na') return `<div class="sidebox"><div class="row">${head}<span class="sidebadge">无净收，不适用</span></div>
         <div class="tiny">开仓净收 ${P.creditPts.toFixed(1)} 点 ≈ ${yen(P.creditYen)}</div></div>`;
       if(P.state==='missing') return `<div class="sidebox"><div class="row">${head}<span class="sidebadge">行情缺失，暂不判断</span></div>
@@ -804,6 +874,7 @@ function renderSideTp(){
           const lr=Math.max(0,-P.floatingYen)/maxLoss, hit=P.floatingYen<=-PUT_STOP*maxLoss+1e-9;
           if(hit) stopN++;
           stopHtml=`<div class="row"><span>止损进度（浮亏 / 最大亏损 ${yen(maxLoss)}）</span><strong class="${hit?'loss':''}">${(lr*100).toFixed(1)}%</strong></div>
+          ${progBar(lr,PUT_STOP,'stop',hit)}
           <div class="row"><span>止损线（${stopThr}%，回落到 ${Math.round(PUT_STOP_REARM*100)}% 以下重新武装）</span><strong class="${hit?'loss':''}">浮亏 ${yen(PUT_STOP*maxLoss)} · ${hit?'已触发止损提醒':'未触发'}</strong></div>`;
         } else stopHtml=`<div class="row"><span>止损进度</span><span>不适用</span></div>`;
       } else stopHtml=`<div class="row"><span>止损</span><span class="tiny">Call 组不设止损</span></div>`;
@@ -811,6 +882,7 @@ function renderSideTp(){
       <div class="row"><span>开仓净收（预计盈利）</span><strong>${P.creditPts.toFixed(1)} 点 ≈ ${yen(P.creditYen)}</strong></div>
       <div class="row"><span>当前浮动</span><strong class="${cls}">${yen(P.floatingYen)}</strong></div>
       <div class="row"><span>已兑现进度（止盈 ${thr}%，回落到 ${Math.round(SIDE_TP_REARM*100)}% 以下重新武装）</span><strong class="${cls}">${(P.pct*100).toFixed(1)}%</strong></div>
+      ${progBar(P.pct,SIDE_TP,'',P.met)}
       <div class="row"><span>目标（${thr}%）</span><strong>${yen(P.targetYen)}</strong></div>
       <div class="row"><span>距离目标</span><strong class="${P.met?'win':''}">${gap}</strong></div>
       ${stopHtml}</div>`;
@@ -930,6 +1002,7 @@ function renderPos(){
   document.getElementById('posLegs').style.display=hideMainPos?'none':'';
   document.getElementById('posSummary').innerHTML=`
     <h2>现有持仓 · ${POSITION.code}</h2>
+    ${POSITION.legs.length?monthSummaryHtml(POSITION,{month:posMonthCode(),mult:POSITION.mult,liveCredit,ok:liveOk,mtm:totalMtm,realized:realizedMonth}):''}
     <div class="row"><span>到期</span><strong>${POSITION.exp}</strong></div>
     <div class="row"><span>剩余腿净权利金（最新）</span><strong class="${liveCls}">${liveTxt}</strong></div>
     <div class="row"><span>开仓净收权利金</span><strong class="${credit>=0?'win':'loss'}">${credit.toFixed(1)} 点 ≈ ${yen(credit*POSITION.mult)}</strong></div>
@@ -1212,6 +1285,19 @@ function extraBookStats(B){
   const realized=realizedForMonth(month);
   return {month,mult,credit,mtm,liveCredit,missing,rows,realized,ok:!missing.length};
 }
+/** 月份卡片顶部四格：净权利金（最新）、浮动、本期盈亏、保证金占用（中金所标准 12% / 0.5，卖腿逐腿相加，与保证金页同一口径） */
+function monthSummaryHtml(B,S){
+  const R=marginCalc(B.legs,function(cp,k){return extraOpt(S.month,cp,k);});
+  const mOk=!R.missing.length;
+  const per=S.realized+S.mtm;
+  const cell=(k,v,cls)=>`<div class="cell"><div class="k">${k}</div><div class="sv ${cls||''}">${v}</div></div>`;
+  return `<div class="sum4">
+    ${cell('净权利金（最新）',S.ok?`${S.liveCredit.toFixed(1)} 点 ≈ ${yen(S.liveCredit*S.mult)}`:'—')}
+    ${cell('浮动',S.ok?yen(S.mtm):'—',S.mtm>=0?'win':'loss')}
+    ${cell('本期 '+B.code+' 盈亏',S.ok?yen(per):'—',per>=0?'win':'loss')}
+    ${cell('保证金占用（中金所 12%）',mOk?yen(R.tot[0]):'—')}
+  </div>`;
+}
 function renderExtraPositions(){
   const el=document.getElementById('posExtra'); if(!el) return;
   const books=extraBooks();
@@ -1221,6 +1307,7 @@ function renderExtraPositions(){
     const S=extraBookStats(B), im=extraImOf(S.month);
     const qty=B.legs.reduce((a,L)=>a+L.qty,0);
     return `<h2>现有持仓 · ${B.code}</h2>
+    ${monthSummaryHtml(B,S)}
     <div class="row"><span>到期</span><strong>${B.exp||expOf(S.month)}</strong></div>
     <div class="row"><span>剩余腿净权利金（最新）</span><strong>${S.ok?`${S.liveCredit.toFixed(1)} 点 ≈ ${yen(S.liveCredit*S.mult)}`:'—'}</strong></div>
     <div class="row"><span>开仓净收权利金</span><strong class="${S.credit>=0?'win':'loss'}">${S.credit.toFixed(1)} 点 ≈ ${yen(S.credit*S.mult)}</strong></div>
@@ -1382,7 +1469,7 @@ function renderMargin(){
   el.innerHTML=h;
 }
 
-const APP_VER='202612180004';
+const APP_VER='202612180005';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
