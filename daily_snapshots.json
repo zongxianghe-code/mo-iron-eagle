@@ -1563,5 +1563,15 @@
     "cumPnL": -19840,
     "realized": -19840,
     "legs": []
+  },
+  {
+    "date": "2026-12-17",
+    "basis": "收盘价",
+    "source": "新浪盘末最新价（持仓月 MO2612，quotes.json asOf 2026-12-17 15:01:14 Asia/Shanghai）",
+    "asOf": "2026-12-17 15:01:14 Asia/Shanghai",
+    "im": 6210.0,
+    "cumPnL": -19840,
+    "realized": -19840,
+    "legs": []
   }
 ]
