@@ -36,6 +36,10 @@ h1{font-size:22px;margin:0 0 4px}
 .row:last-child{border:0}
 .row.suggest span:first-child,.row.suggest strong{color:var(--sug);font-weight:700}
 .note{font-size:12px;color:var(--muted);line-height:1.5;margin-top:8px}
+.foldbtn{display:flex;justify-content:space-between;align-items:center;width:100%;border:1px solid var(--line);background:#0f1828;color:var(--text);border-radius:12px;padding:10px 12px;font-size:14px;font-weight:600;cursor:pointer;text-align:left}
+.foldbtn .arrow{color:var(--muted);font-size:13px;transition:transform .15s}
+.foldbtn.open .arrow{transform:rotate(180deg)}
+.foldbody{margin-top:4px}
 .pill{display:inline-block;border-radius:999px;padding:2px 8px;font-size:11px}
 .ok{background:#123528;color:var(--win)}.bad{background:#3a1d24;color:var(--loss)}.wait{background:#3a2a12;color:var(--warn)}
 .trig{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-bottom:1px solid var(--line);font-size:14px}
@@ -897,6 +901,10 @@ function renderPos(){
       <span>开 ${T.entry.toFixed(1)} · 平 ${T.exit.toFixed(1)} · <strong class="${cls}">${yen(pnl)}</strong></span></div>`;
   });
   renderSideTp();
+  // 通用规则：某月已无剩余腿、且剩余交易日 ≤5 时，不再展示该月的持仓卡片（已平仓记录与累计仍在下方保留）
+  const hideMainPos=!POSITION.legs.length && tradingDaysLeft(posMonthCode())<=5;
+  document.getElementById('posSummary').style.display=hideMainPos?'none':'';
+  document.getElementById('posLegs').style.display=hideMainPos?'none':'';
   document.getElementById('posSummary').innerHTML=`
     <h2>现有持仓 · ${POSITION.code}</h2>
     <div class="row"><span>到期</span><strong>${POSITION.exp}</strong></div>
@@ -917,14 +925,91 @@ function renderPos(){
     <div class="k">剩余分腿盯市（优先最新价，否则买卖中价；最新价×手数计入净权利金）</div>
     ${rows.join('')||'<div class="note">当前无剩余腿</div>'}
     <div class="row"><span>剩余腿浮动合计</span><strong class="${totalMtm>=0?'win':'loss'}">${yen(totalMtm)}</strong></div>`;
+  const allFloat=overallFloating();
+  const totalAll=allFloat.ok?realized+allFloat.mtm:null;
+  const changeAll=(prev!=null&&totalAll!=null&&(liveOk||!POSITION.legs.length))?totalAll-prev.cumPnL:null;
+  const chgAllTxt=changeAll==null?'—':yenSigned(changeAll);
+  const chgAllCls=changeAll==null?'':(changeAll>=0?'win':'loss');
   document.getElementById('posClosed').innerHTML=`
-    <div class="k">已平仓记录（开仓以来累计，后续平仓继续累加）</div>
+    <h2>持仓合计（全部月份）</h2>
+    <div class="row"><span>累计已实现（开仓以来，各期合计）</span><strong class="${realized>=0?'win':'loss'}">${yen(realized)}</strong></div>
+    <div class="row"><span>未平仓腿浮动合计${allFloat.books.length?'（'+allFloat.books.join('、')+'）':''}</span><strong class="${allFloat.mtm>=0?'win':'loss'}">${allFloat.ok?yen(allFloat.mtm):'—'}</strong></div>
+    <div class="row"><span>合计（已实现+浮动）</span><strong class="${(totalAll||0)>=0?'win':'loss'}">${totalAll==null?'—':yen(totalAll)}</strong></div>
+    <div class="row"><span>昨日收盘累计收益${prevHint}</span><strong class="${prevCls}">${prevTxt}</strong></div>
+    <div class="row"><span>较昨收变动</span><strong class="${chgAllCls}">${chgAllTxt}</strong></div>
+    <div class="note">合计 = 开仓以来累计已实现 + 所有未平仓腿按最新价的浮动（未扣费）；较昨收 = 当前合计 − 昨日收盘累计。${hideMainPos?`${POSITION.code} 已全部平仓且剩余交易日 ≤5，其持仓卡片不再展示；已平仓记录仍保留在下方。`:''}</div>
+    <button type="button" class="foldbtn${closedListOpen?' open':''}" id="closedToggle" aria-expanded="${closedListOpen?'true':'false'}" style="margin-top:10px"><span>已平仓记录（${CLOSED.length} 笔，开仓以来累计）</span><span class="arrow">▼</span></button>
+    <div class="foldbody" id="closedList"${closedListOpen?'':' hidden'}>
     ${closedRows.join('')||'<div class="note">暂无平仓</div>'}
-    <div class="row"><span>累计已实现</span><strong class="${realized>=0?'win':'loss'}">${yen(realized)}</strong></div>
-    <div class="row"><span>合计（已实现+浮动）</span><strong class="${total>=0?'win':'loss'}">${yen(total)}</strong></div>`;
+    </div>`;
   renderExtraPositions();
-  document.getElementById('posChart').innerHTML=buildPayoffSvg(im.last||6500);
-  document.getElementById('posChartNote').textContent=`横轴标的（估）5000–7000；纵轴到期盈亏（¥，含剩余腿开仓权利金 + 已实现平仓盈亏，未扣手续费）。橙色竖线=参考 IM 最新。灰色虚线=合计盈亏平衡（含往期已实现）；绿色虚线=本期盈亏平衡（本期已实现+剩余腿到期盈亏，不含往期）。MO2612 已无剩余腿（P5200 多 / P6100 空 已于 12-15 14:20 平仓；C6000 空 / C6200 空 / C6600 多 已于 12-16 09:31–09:36 平仓），到期盈亏为水平线，等于累计已实现平仓盈亏。`;
+  const CB=chartBook();
+  document.getElementById('posChart').innerHTML=buildPayoffSvg(chartSpot(CB),CB);
+  const CS=chartStats(CB,CB._x0,CB._x1);
+  const beTxt=a=>a.length?a.map(v=>v.toFixed(1)).join(' / '):'无（曲线不与该线相交）';
+  document.getElementById('posChartNote').textContent=CB.legs.length
+    ? `画的是当前未平仓的 ${CB.code}（到期 ${CB.exp}）剩余腿的到期盈亏${CB.others.length?'；另有未平仓月份 '+CB.others.join('、')+'，到期日不同，未画入':''}。横轴标的（IM${CB.month} 口径）${CB._x0}–${CB._x1}，以当前 IM${CB.month} 为中心；纵轴到期盈亏（¥）= ${CB.code} 剩余腿开仓权利金 + 到期内在价值，×${CB.mult}，再加开仓以来累计已实现 ${yen(realizedTotal())}（含本期 ${CB.code} 已实现 ${yen(realizedForMonth(CB.month))}），未扣手续费。橙色竖线=参考 IM${CB.month} 最新。灰色虚线=合计盈亏平衡（含往期已实现）；绿色虚线=本期盈亏平衡（本期 ${CB.code} 已实现+剩余腿到期盈亏，不含往期）。最高 ${yen(CS.max)}；最低 ${yen(CS.min)}（左端 ${yen(CS.left)}，右端 ${yen(CS.right)}）；本期盈亏平衡 ${beTxt(CS.periodBE)}；合计盈亏平衡 ${beTxt(CS.totalBE)}。`
+    : `当前没有未平仓腿，到期盈亏为水平线，等于累计已实现平仓盈亏 ${yen(realizedTotal())}。`;
+}
+let closedListOpen=false;
+function toggleClosedList(){
+  closedListOpen=!closedListOpen;
+  const b=document.getElementById('closedList'), t=document.getElementById('closedToggle');
+  if(b) b.hidden=!closedListOpen;
+  if(t){ t.classList.toggle('open',closedListOpen); t.setAttribute('aria-expanded',closedListOpen?'true':'false'); }
+}
+document.addEventListener('click',e=>{ if(e.target&&e.target.closest&&e.target.closest('#closedToggle')) toggleClosedList(); });
+/** 所有未平仓腿的浮动合计（POSITION + EXTRA_POSITIONS） */
+function overallFloating(){
+  let mtm=0, ok=true; const books=[];
+  if(POSITION.legs.length){
+    books.push(POSITION.code);
+    for(const L of POSITION.legs){ const mk=markOf(getOpt(L.cp,L.strike)); if(mk==null){ok=false;continue;} mtm+=(L.side==='short'?(L.entry-mk):(mk-L.entry))*L.qty*POSITION.mult; }
+  }
+  for(const B of extraBooks()){ const S=extraBookStats(B); books.push(B.code); mtm+=S.mtm; if(!S.ok) ok=false; }
+  return {mtm,ok,books};
+}
+/** 到期收益曲线所画的持仓：所有仍有剩余腿的月份；多个月份时取最近到期的一个（不同月份到期日不同，不相加） */
+function chartBook(){
+  const list=[];
+  if(POSITION.legs.length) list.push({code:POSITION.code,month:posMonthCode(),exp:POSITION.exp,mult:POSITION.mult,legs:POSITION.legs,main:true});
+  for(const B of extraBooks()) list.push({code:B.code,month:codeMonth(B.code),exp:B.exp||expOf(codeMonth(B.code)),mult:B.mult||100,legs:B.legs,main:false});
+  list.sort((a,b)=>String(a.exp).localeCompare(String(b.exp)));
+  if(list.length) return Object.assign({others:list.slice(1).map(x=>x.code),count:list.length},list[0]);
+  return {code:POSITION.code,month:posMonthCode(),exp:POSITION.exp,mult:POSITION.mult,legs:[],main:true,others:[],count:0};
+}
+function chartPrior(B){ return realizedTotal()-realizedForMonth(B.month); }
+function chartPayoffAt(B,S){
+  // 该月剩余腿到期盈亏（含开仓权利金）+ 开仓以来累计已实现（各期合计）
+  let pts=0;
+  for(const L of B.legs){
+    const intrinsic=L.cp==='C'?Math.max(S-L.strike,0):Math.max(L.strike-S,0);
+    pts+=(L.side==='short'?(L.entry-intrinsic):(intrinsic-L.entry))*L.qty;
+  }
+  return pts*B.mult+realizedTotal();
+}
+function chartSpot(B){
+  if(B.main){ const im=posImOf(); if(im&&im.last!=null) return +im.last; }
+  const im=extraImOf(B.month); if(im&&im.last!=null) return +im.last;
+  const ks=B.legs.map(L=>L.strike); return ks.length?(Math.min(...ks)+Math.max(...ks))/2:6500;
+}
+/** 曲线在区间内的拐点（行权价）与端点处的关键数值、盈亏平衡点（线性插值） */
+function chartStats(B,x0,x1){
+  const ks=[...new Set(B.legs.map(L=>L.strike))].filter(k=>k>x0&&k<x1).sort((a,b)=>a-b);
+  const nodes=[x0,...ks,x1];
+  const vals=nodes.map(S=>chartPayoffAt(B,S));
+  const prior=chartPrior(B);
+  const cross=(level)=>{
+    const out=[];
+    for(let i=1;i<nodes.length;i++){
+      const a=vals[i-1]-level, b=vals[i]-level;
+      if(a===0) out.push(nodes[i-1]);
+      if((a<0&&b>0)||(a>0&&b<0)) out.push(nodes[i-1]+(nodes[i]-nodes[i-1])*(-a)/(b-a));
+    }
+    if(vals[vals.length-1]===level) out.push(nodes[nodes.length-1]);
+    return [...new Set(out.map(v=>Math.round(v*10)/10))];
+  };
+  return {max:Math.max(...vals),min:Math.min(...vals),left:vals[0],right:vals[vals.length-1],periodBE:cross(prior),totalBE:cross(0),prior};
 }
 function priorRealized(){
   return realizedTotal() - realizedForMonth(posMonthCode());
@@ -932,11 +1017,14 @@ function priorRealized(){
 function periodPayoffAt(S){
   return payoffAt(S) - priorRealized();
 }
-function buildPayoffSvg(spot){
-  const x0=5000, x1=7000, step=20;
-  const prior=priorRealized();
+function buildPayoffSvg(spot,B){
+  B=B||chartBook();
+  const c=Math.round((+spot||6500)/100)*100;
+  const x0=c-1000, x1=c+1000, step=10;
+  B._x0=x0; B._x1=x1;
+  const prior=chartPrior(B);
   const pts=[];
-  for(let S=x0;S<=x1;S+=step) pts.push([S, payoffAt(S)]);
+  for(let S=x0;S<=x1;S+=step) pts.push([S, chartPayoffAt(B,S)]);
   const ys=pts.map(p=>p[1]);
   const yMin=Math.min(...ys, -50000, 0, prior);
   const yMax=Math.max(...ys, 50000, 0, prior);
@@ -951,7 +1039,7 @@ function buildPayoffSvg(spot){
   const sx=Math.max(x0,Math.min(x1,spot));
   // ticks: range ends plus every open-position strike, so added wings stay visible
   let xt='', yt='';
-  const tickStrikes=[...new Set([x0, x1, ...POSITION.legs.map(L=>L.strike)])].filter(S=>S>=x0&&S<=x1).sort((a,b)=>a-b);
+  const tickStrikes=[...new Set([x0, x1, c-500, c, c+500, ...B.legs.map(L=>L.strike)])].filter(S=>S>=x0&&S<=x1).sort((a,b)=>a-b);
   for(const S of tickStrikes){
     xt+=`<line x1="${X(S)}" y1="${padT}" x2="${X(S)}" y2="${padT+ih}" stroke="#2a3a55" stroke-width="1"/>`;
     xt+=`<text x="${X(S)}" y="${H-10}" fill="#9aa8bf" font-size="11" text-anchor="middle">${S}</text>`;
@@ -979,8 +1067,8 @@ function buildPayoffSvg(spot){
     ${periodLine}
     <path d="${d}" fill="none" stroke="#59a5ff" stroke-width="2.5"/>
     <line x1="${X(sx)}" y1="${padT}" x2="${X(sx)}" y2="${padT+ih}" stroke="#ffb454" stroke-width="1.5" stroke-dasharray="5 3"/>
-    <circle cx="${X(sx)}" cy="${Y(payoffAt(sx))}" r="4" fill="#ffb454"/>
-    <text x="${X(sx)+6}" y="${padT+14}" fill="#ffb454" font-size="11">IM ${(+spot||0).toFixed(0)}</text>
+    <circle cx="${X(sx)}" cy="${Y(chartPayoffAt(B,sx))}" r="4" fill="#ffb454"/>
+    <text x="${X(sx)+6}" y="${padT+14}" fill="#ffb454" font-size="11">IM${B.month} ${(+spot||0).toFixed(0)}</text>
   </svg>`;
 }
 
@@ -1121,7 +1209,7 @@ function renderExtraPositions(){
     <div class="k" style="margin-top:8px">分腿盯市（按 ${B.code} 自身月份行情）</div>
     ${S.rows.join('')}
     ${S.missing.length?`<div class="note warn">缺行情行权价：${S.missing.join(', ')}（该腿 MTM 暂缺）</div>`:''}
-    <div class="note">按券商成交原样记录：${B.legs.map(L=>`${L.side==='short'?'卖开':'买开'} ${L.cp}${L.strike} @${L.entry}（${L.time||'时间未记'}）`).join('、')}。本期 ${B.code} 盈亏不计入上方 ${POSITION.code} 的合计与较昨收。</div>`;
+    <div class="note">按券商成交原样记录：${B.legs.map(L=>`${L.side==='short'?'卖开':'买开'} ${L.cp}${L.strike} @${L.entry}（${L.time||'时间未记'}）`).join('、')}。本期 ${B.code} 浮动已计入下方「持仓合计（全部月份）」的合计与较昨收。</div>`;
   }).join('<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">');
 }
 function renderExtraSideTp(){
@@ -1271,7 +1359,7 @@ function renderMargin(){
   el.innerHTML=h;
 }
 
-const APP_VER='202612171511';
+const APP_VER='202612172221';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
