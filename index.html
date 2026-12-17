@@ -245,7 +245,15 @@ const POSITION={
 };
 /** 其他到期月的持仓（与 POSITION 分开记；按各自月份的行情盯市；配对只在同一月份内做） */
 const EXTRA_POSITIONS=[
-  // MO2701（12-14 卖开 C6100 @238、买开 P5600 @71.8、卖开 C6500 @87.8）已于 12-15 全部平仓，见 CLOSED；当前无其他月份持仓。
+  // MO2701 上一组（12-14 卖开 C6100 @238、买开 P5600 @71.8、卖开 C6500 @87.8）已于 12-15 全部平仓，见 CLOSED。
+  {code:'MO2701', exp:'2027-01-15', mult:100, feePerLeg:16.5,
+   // 2026-12-17 新开（北京时间，券商截图原样记录）：卖开 P6100 @166.8、买开 P5700 @59.4、卖开 C6500 @89.6、买开 C6900 @23.6。
+   legs:[
+    {side:'short', cp:'P', strike:6100, qty:1, entry:166.8, date:'2026-12-17', time:'14:13:27'},
+    {side:'long',  cp:'P', strike:5700, qty:1, entry:59.4,  date:'2026-12-17', time:'14:13:45'},
+    {side:'short', cp:'C', strike:6500, qty:1, entry:89.6,  date:'2026-12-17', time:'14:14:00'},
+    {side:'long',  cp:'C', strike:6900, qty:1, entry:23.6,  date:'2026-12-17', time:'14:16:01'},
+  ]},
 ];
 /** 单边止盈记录（按组；后续平仓只追加） 时间=北京时间 */
 const SIDE_TP_LOG=[
@@ -1263,7 +1271,7 @@ function renderMargin(){
   el.innerHTML=h;
 }
 
-const APP_VER='202612160946';
+const APP_VER='202612171511';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
