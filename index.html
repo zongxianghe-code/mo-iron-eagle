@@ -285,10 +285,16 @@ const EXTRA_POSITIONS=[
   {code:'MO2701', exp:'2027-01-15', mult:100, feePerLeg:16.5,
    // 2026-12-17 新开（北京时间，券商截图原样记录）：卖开 P6100 @166.8、买开 P5700 @59.4、卖开 C6500 @89.6、买开 C6900 @23.6。
    legs:[
-    {side:'short', cp:'P', strike:6100, qty:1, entry:166.8, date:'2026-12-17', time:'14:13:27'},
-    {side:'long',  cp:'P', strike:5700, qty:1, entry:59.4,  date:'2026-12-17', time:'14:13:45'},
-    {side:'short', cp:'C', strike:6500, qty:1, entry:89.6,  date:'2026-12-17', time:'14:14:00'},
-    {side:'long',  cp:'C', strike:6900, qty:1, entry:23.6,  date:'2026-12-17', time:'14:16:01'},
+    {side:'short', cp:'P', strike:6100, qty:1, entry:166.8, date:'2026-12-17', time:'14:13:27', group:'12-17'},
+    {side:'long',  cp:'P', strike:5700, qty:1, entry:59.4,  date:'2026-12-17', time:'14:13:45', group:'12-17'},
+    {side:'short', cp:'C', strike:6500, qty:1, entry:89.6,  date:'2026-12-17', time:'14:14:00', group:'12-17'},
+    {side:'long',  cp:'C', strike:6900, qty:1, entry:23.6,  date:'2026-12-17', time:'14:16:01', group:'12-17'},
+    // 2026-12-18 新开第二组四腿（北京时间，券商截图原样记录；四腿模板，ATM 6100）：卖开 P6000 @151.2、买开 P5600 @53.2、买开 C6900 @17.8、卖开 C6500 @64，各 1 手。
+    // 与 12-17 一组同在 MO2701：C6500 卖 ×2、C6900 买 ×2 各记一行，保留各自开仓价与时间。
+    {side:'short', cp:'P', strike:6000, qty:1, entry:151.2, date:'2026-12-18', time:'13:25:09', group:'12-18'},
+    {side:'long',  cp:'P', strike:5600, qty:1, entry:53.2,  date:'2026-12-18', time:'13:26:16', group:'12-18'},
+    {side:'long',  cp:'C', strike:6900, qty:1, entry:17.8,  date:'2026-12-18', time:'13:28:55', group:'12-18'},
+    {side:'short', cp:'C', strike:6500, qty:1, entry:64.0,  date:'2026-12-18', time:'13:34:25', group:'12-18'},
   ]},
 ];
 /** 单边止盈记录（按组；后续平仓只追加） 时间=北京时间 */
@@ -623,8 +629,21 @@ function heldLegsOfMonth(month){
   if(typeof EXTRA_POSITIONS!=='undefined'&&Array.isArray(EXTRA_POSITIONS)) for(const B of EXTRA_POSITIONS){ if(B&&codeMonth(B.code)===month&&B.legs) for(const L of B.legs) out.push(L); }
   return out;
 }
+/** 同一行权价、同一方向的多条持仓腿（如两组都卖 C6500）合成一个徽标，手数相加 */
+function heldTagsOf(legs){
+  const m=new Map();
+  for(const L of legs){ const k=L.side+'|'+L.cp; m.set(k,(m.get(k)||0)+(L.qty||1)); }
+  return [...m.entries()].map(([k,q])=>{ const [side,cp]=k.split('|'); return heldTag({side,cp,qty:q}); });
+}
 function heldTag(L){ return `<span class="htag">持${L.side==='short'?'卖':'买'}${L.cp}${(L.qty||1)>1?'×'+L.qty:''}</span>`; }
 function legTxt(L){ return `${L.side==='short'?'卖':'买'} ${L.cp}${L.strike!=null?L.strike:L.k}${(L.qty||1)>1?' ×'+L.qty:''}`; }
+function heldGroupCount(held){ const g=new Set(held.map(L=>L.group||L.date||'')); return Math.max(1,g.size); }
+/** 实际持仓按 方向+类型+行权价 合并：手数相加，各手开仓价分别列出 */
+function heldMerged(held){
+  const m=new Map();
+  for(const L of held){ const k=L.side+'|'+L.cp+'|'+L.strike; if(!m.has(k)) m.set(k,{side:L.side,cp:L.cp,strike:L.strike,qty:0,entries:[]}); const x=m.get(k); x.qty+=(L.qty||1); for(let i=0;i<(L.qty||1);i++) x.entries.push(L.entry); }
+  return [...m.values()].sort((a,b)=>(a.cp===b.cp?0:(a.cp==='P'?-1:1))||a.strike-b.strike);
+}
 function renderHoldNotice(){
   const el=document.getElementById('holdNotice'); if(!el) return;
   const S=sigOf(), c=compute(), held=heldLegsOfMonth(S.month);
@@ -634,12 +653,13 @@ function renderHoldNotice(){
   const s3=sug('3'), s4=sug('4');
   const heldSorted=[...held].sort((a,b)=>(a.cp===b.cp?0:(a.cp==='P'?-1:1))||a.strike-b.strike);
   const fmtSug=(arr,cp)=>arr.filter(L=>L.cp===cp).map(legTxt).join('<br>')||'—';
-  const fmtHeld=(cp)=>heldSorted.filter(L=>L.cp===cp).map(L=>`${legTxt(L)} <span class="tiny">@${L.entry}</span>`).join('<br>')||'—';
-  const same=(arr,cp)=>{ const a=arr.filter(L=>L.cp===cp).map(L=>L.side+L.k).sort().join(','), b=heldSorted.filter(L=>L.cp===cp).map(L=>L.side+L.strike).sort().join(','); return a===b; };
+  const heldM=heldMerged(held);
+  const fmtHeld=(cp)=>heldM.filter(L=>L.cp===cp).map(L=>`${legTxt(L)} <span class="tiny">@${L.entries.join(' / ')}</span>`).join('<br>')||'—';
+  const same=(arr,cp)=>{ const a=arr.filter(L=>L.cp===cp).map(L=>L.side+L.k).sort().join(','), b=heldM.filter(L=>L.cp===cp).map(L=>Array(L.qty).fill(L.side+L.strike).join(',')).sort().join(','); return a===b; };
   const credit=held.reduce((a,L)=>a+(L.side==='short'?1:-1)*L.entry*(L.qty||1),0);
   const row=(lab,cp)=>`<tr><td>${lab}</td><td class="sug">${fmtSug(s3,cp)}</td><td class="sug">${fmtSug(s4,cp)}</td><td style="color:#7cc0ff">${fmtHeld(cp)}</td></tr>
     <tr><td></td><td class="${same(s3,cp)?'same':'diff'} tiny">${same(s3,cp)?'与持仓一致':'与持仓不同'}</td><td class="${same(s4,cp)?'same':'diff'} tiny">${same(s4,cp)?'与持仓一致':'与持仓不同'}</td><td></td></tr>`;
-  el.innerHTML=`<h2>已持有 MO${S.month} 一组（${held.length} 条腿）</h2>
+  el.innerHTML=`<h2>已持有 MO${S.month} ${heldGroupCount(held)>1?heldGroupCount(held)+' 组':'一组'}（${held.length} 条腿）</h2>
     <div class="note" style="margin-top:0">信号月 MO${S.month} 已有持仓（开仓净收 ${credit.toFixed(1)} 点 ≈ ${yen(credit*100)}）。下面的开仓条件与建议结构仅供对照，不代表需要再开一组。</div>
     <table class="cmp"><thead><tr><th></th><th>三腿建议</th><th>四腿建议</th><th>实际持仓</th></tr></thead><tbody>
     ${row('Put 侧','P')}
@@ -675,7 +695,7 @@ function renderStrat(){
     const cCls=[isSug('C',k,c)?'sug-c':'', hC.length?'held-c':''].filter(Boolean).join(' ');
     const pTag=isSug('P',k,c)?(suggestLegs(c).find(L=>L.cp==='P'&&L.k===k).side==='short'?' 卖P':' 买P'):'';
     const cTag=isSug('C',k,c)?(suggestLegs(c).find(L=>L.cp==='C'&&L.k===k).side==='short'?' 卖C':' 买C'):'';
-    const hTags=[...hP.map(L=>heldTag(L)),...hC.map(L=>heldTag(L))].join('');
+    const hTags=[...heldTagsOf(hP),...heldTagsOf(hC)].join('');
     rows+=`<tr class="${cls}"><td>${k}${k===c.atm?' ★':''}${pTag||cTag?`<span class="tag">${[pTag,cTag].filter(Boolean).join(' · ').trim()}</span>`:''}${hTags}</td>
       <td class="${pCls}">${p?fmt(p.bid,1):'—'}</td><td class="${pCls}">${p?fmt(p.last,1):'—'}</td><td class="${pCls}">${p?fmt(p.ask,1):'—'}</td>
       <td class="${cCls}">${call?fmt(call.bid,1):'—'}</td><td class="${cCls}">${call?fmt(call.last,1):'—'}</td><td class="${cCls}">${call?fmt(call.ask,1):'—'}</td></tr>`;
@@ -1296,7 +1316,7 @@ function extraBookStats(B){
     if(mk!=null){ pnlYen=(L.side==='short'?(L.entry-mk):(mk-L.entry))*L.qty*mult; mtm+=pnlYen; liveCredit+=(L.side==='short'?1:-1)*mk*L.qty; }
     else missing.push(L.cp+L.strike);
     const cls=pnlYen==null?'':(pnlYen>=0?'win':'loss');
-    rows.push(`<div class="row"><span>${L.side==='short'?'卖':'买'} ${L.cp==='C'?'Call':'Put'} ${L.strike} ×${L.qty} <span class="tiny">${L.date||''} ${L.time||''}</span></span>
+    rows.push(`<div class="row"><span>${L.side==='short'?'卖':'买'} ${L.cp==='C'?'Call':'Put'} ${L.strike} ×${L.qty} <span class="tiny">${L.date||''} ${L.time||''}${L.group?' · '+L.group+' 组':''}</span></span>
       <span>开 ${L.entry.toFixed(1)} · ${mk!=null?`最新 ${mk.toFixed(1)}×${L.qty}=${(mk*L.qty).toFixed(1)}`:'最新 —'} · <strong class="${cls}">${pnlYen==null?'—':yen(pnlYen)}</strong></span></div>`);
   }
   const realized=realizedForMonth(month);
@@ -1314,6 +1334,13 @@ function monthSummaryHtml(B,S){
     ${cell('本期 '+B.code+' 盈亏',S.ok?yen(per):'—',per>=0?'win':'loss')}
     ${cell('保证金占用（中金所 12%）',mOk?yen(R.tot[0]):'—')}
   </div>`;
+}
+function extraLegTxt(L){ return `${L.side==='short'?'卖开':'买开'} ${L.cp}${L.strike} @${L.entry}（${L.time||'时间未记'}）`; }
+function extraLegsNote(B){
+  const gs=[...new Set(B.legs.map(L=>L.group||''))];
+  if(gs.length<=1) return B.legs.map(extraLegTxt).join('、');
+  const cr=ls=>ls.reduce((a,L)=>a+(L.side==='short'?1:-1)*L.entry*(L.qty||1),0);
+  return gs.map(g=>{ const ls=B.legs.filter(L=>(L.group||'')===g); return `${g||'未分组'} 组（${ls.length} 条腿，开仓净收 ${cr(ls).toFixed(1)} 点）：`+ls.map(extraLegTxt).join('、'); }).join('；');
 }
 function renderExtraPositions(){
   const el=document.getElementById('posExtra'); if(!el) return;
@@ -1336,7 +1363,7 @@ function renderExtraPositions(){
     <div class="k" style="margin-top:8px">分腿盯市（按 ${B.code} 自身月份行情）</div>
     ${S.rows.join('')}
     ${S.missing.length?`<div class="note warn">缺行情行权价：${S.missing.join(', ')}（该腿 MTM 暂缺）</div>`:''}
-    <div class="note">按券商成交原样记录：${B.legs.map(L=>`${L.side==='short'?'卖开':'买开'} ${L.cp}${L.strike} @${L.entry}（${L.time||'时间未记'}）`).join('、')}。本期 ${B.code} 浮动已计入下方「持仓合计（全部月份）」的合计与较昨收。</div>`;
+    <div class="note">按券商成交原样记录：${extraLegsNote(B)}。本期 ${B.code} 浮动已计入下方「持仓合计（全部月份）」的合计与较昨收。</div>`;
   }).join('<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">');
 }
 function renderExtraSideTp(){
@@ -1488,7 +1515,7 @@ function renderMargin(){
   el.innerHTML=h;
 }
 
-const APP_VER='202612180811';
+const APP_VER='202612181338';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
