@@ -26,15 +26,15 @@ Pair id is stable: {cp}{K_short}-{cp}{K_long}, e.g. P5900-P5500, C6000-C6400.
 
 NEW-alert rule: new = pair is met AND was not already alerted for this exact
 (leg set + entries + qty) of the pair.
-Re-arm: pct drops below SIDE_TP - HYST (5 percentage points of credit, i.e. 75%
-when SIDE_TP is 80%), or the pair's legs change (including a fill that alters
+Re-arm: pct drops below SIDE_TP - HYST (5 percentage points of credit, i.e. 55%
+when SIDE_TP is 60%), or the pair's legs change (including a fill that alters
 qty/entry). A disappeared pair is dropped from state.
 If SIDE_TP itself changes, all alerted flags are cleared so a pair can fire a
 NEW alert the first time it reaches the new threshold. Changing the threshold
 does not invent an alert for a pair that is still below it.
 
 Last stdout line (machine readable), always starts with SIDE_ALERT:
-  SIDE_ALERT new=<id,id|none> met=<id,id|none> asOf=<quotes asOf, spaces as _> thr=80% <id>=<pct%|na|missing> ... leftover=<P6100,P5200|none>
+  SIDE_ALERT new=<id,id|none> met=<id,id|none> asOf=<quotes asOf, spaces as _> thr=60% <id>=<pct%|na|missing> ... leftover=<P6100,P5200|none>
 new != none  <=>  「新触发，需要提醒」 (alert once per id listed in new).
 Exit code is 0 either way (use stdout).
 
@@ -64,9 +64,9 @@ import snapshot_close as sc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TZ = ZoneInfo("Asia/Shanghai")
-SIDE_TP = 0.80   # keep equal to `const SIDE_TP` in index.html
+SIDE_TP = 0.60   # keep equal to `const SIDE_TP` in index.html
 SIDE_TP_WIDTH = 400
-HYST = 0.05      # re-arm once pct < SIDE_TP - HYST (75% when threshold is 80%)
+HYST = 0.05      # re-arm once pct < SIDE_TP - HYST (55% when threshold is 60%)
 PUT_STOP = 0.60        # put pair stop when floating <= -PUT_STOP x max_loss
 PUT_STOP_REARM = 0.55  # re-arm the put stop once loss_ratio < 55%
 EPS = 1e-9
@@ -372,7 +372,7 @@ def apply_state(pairs: dict, state: dict, now_s: str) -> tuple[list, dict]:
 
     State file shape: {threshold, hysteresis, pairs: {id: {sig, alerted, alertedAt, pctAtAlert}}}.
     If the stored threshold differs from the current SIDE_TP, every alerted flag is
-    cleared first — a pair previously notified at 65% can fire again at 80%.
+    cleared first — a pair previously notified under the old threshold can fire again at the new one.
     This does not invent a new alert unless the pair is already at the new threshold.
     """
     prev_all = dict(state.get("pairs") or {})

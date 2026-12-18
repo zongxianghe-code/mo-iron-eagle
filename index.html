@@ -169,7 +169,7 @@ table.cmp td.same{color:var(--win)}table.cmp td.diff{color:var(--warn)}
 
 <script>
 /* 单边止盈常量须在任何渲染调用前初始化 */
-const SIDE_TP = 0.80;
+const SIDE_TP = 0.60;
 const PUT_STOP=0.60, PUT_STOP_REARM=0.55, SIDE_TP_REARM=SIDE_TP-0.05; /* 须早于 initHash（#tp / #pos 直达时会立即渲染单边止盈） */
 let sideTpLogOpen=false; /* 单边止盈记录默认折叠；同样须早于 initHash */
 let closedListOpen=false; /* 已平仓记录默认折叠；#pos 直达时 renderPos 会读它，须早于 initHash */
@@ -808,7 +808,7 @@ function pairIdOf(cp,kShort,kLong){ return cp+kShort+'-'+cp+kLong; }
  * - 只做空头价差：Put 的 K_空 = K_多 + 400，Call 的 K_多 = K_空 + 400。相差 400 但方向相反的借记价差不配对；
  * - 每个手数最多进一组。同一目标行权价有多条多头腿、或同一空头行权价有多条空头腿时，按 POSITION.legs 出现顺序依次撮合；
  * - 因一个空头行权价只对应唯一的多头目标价，行权价层面不会一对多；
- * - 配不上的腿进 leftover，不计算 80%，不提醒。
+ * - 配不上的腿进 leftover，不计算止盈进度，不提醒。
  */
 function sideTpPairs(){
   const longAvail=POSITION.legs.map((L,i)=>({L,i,left:L.qty||1})).filter(x=>x.L.side==='long');
@@ -867,7 +867,7 @@ function sideTpStatus(){ return sideTpPairs().pairs; }
 function leftoverLabel(it){ return (it.leg.side==='short'?'卖':'买')+' '+it.leg.cp+it.leg.strike+(it.qty!==(it.leg.qty||1) || it.qty>1 ? ' ×'+it.qty : ''); }
 /* 单边止盈页：自动跟随所有仍有剩余腿的月份（POSITION + EXTRA_POSITIONS；无剩余腿的月份不显示）。
  * 公式与 tools/side_alert.py 一致：
- *  已兑现进度 = 浮动 / 该组开仓净收 =（开仓净收 − 当前组价值）/ 开仓净收；≥80% 提醒，回落到 75% 以下重新武装；
+ *  已兑现进度 = 浮动 / 该组开仓净收 =（开仓净收 − 当前组价值）/ 开仓净收；≥60% 提醒，回落到 55% 以下重新武装；
  *  Put 组另有止损进度 = max(0, −浮动) / 最大亏损，最大亏损 = 400×乘数×手数 − 开仓净收×乘数；≥60% 提醒，回落到 55% 以下重新武装；
  *  Call 组与未配对腿没有止损；未配对腿只列出，不提醒。配对只在同一月份内进行。 */
 function tpOpenBooks(){
@@ -1504,7 +1504,7 @@ function stratCapitalHtml(){
     '<div class="tiny" style="margin-top:4px">= 卖方保证金（中金所 12%，按昨结算价与指数昨收）+ 买方腿卖一价×100；买方腿不收保证金。仅供参考是否追加一组，不是下单指令。</div></div>';
 }
 
-const APP_VER='202612181454';
+const APP_VER='202612190037';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
