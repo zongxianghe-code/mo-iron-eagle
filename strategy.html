@@ -67,6 +67,7 @@ svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius
 .sidebadge{display:inline-block;border-radius:8px;padding:3px 9px;font-size:12px;font-weight:700;background:#26344d;color:var(--muted)}
 .sidebadge.met{background:var(--win);color:#04140c}
 .sidecard.met{border-color:var(--win);box-shadow:0 0 0 1px var(--win) inset}
+.qbtn{display:inline-block;border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:999px;width:22px;height:22px;line-height:20px;text-align:center;font-size:12px;font-weight:700;margin-left:6px;padding:0;cursor:pointer;vertical-align:middle}
 .sidebox{padding:8px 0 4px;border-bottom:1px dashed var(--line)}.sidebox:last-child{border:0}
 </style>
 <body>
@@ -74,7 +75,7 @@ svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius
 <div class="sub">中证1000 短波动 · 策略参考</div>
 <div class="status" id="status">加载中…</div>
 <button class="refresh" id="btn" type="button">刷新</button>
-<div class="sub" id="sessHint">行情文件约每 5 分钟更新。点刷新会整页重载（躲开桌面图标缓存）。</div>
+<div class="sub" id="sessHint" hidden>行情文件约每 5 分钟更新。点刷新会整页重载（躲开桌面图标缓存）。</div>
 
 <section class="panel on" id="panelStrat">
   <div class="grid2" id="mkt"></div>
@@ -93,7 +94,7 @@ svg.payoff{width:100%;height:auto;display:block;background:#0f1828;border-radius
 </section>
 <script>
 /* MO 策略盘口（朋友参考页）：只含原看板「策略盘口」页内容；读取同一 quotes.json */
-const PAGE_VER='202612161550';
+const PAGE_VER='202612181458';
 const FALLBACK = {
   asOf:'2026-11-05 10:02 Asia/Shanghai',
   idx:{name:'中证1000',last:6680.53,chg:168.73,pct:2.59},
@@ -289,10 +290,89 @@ function compute(){
   return {atm,sp,lp,sc3,sc4,lc4,credit3,credit4,maxWin3,maxLossDown,maxWin4,maxLoss4,ivOk,days,daysOk,bookOk,lad,ivd,ivDropChecked,ivDownOk,passed,blocked,waiting,S};
 }
 
+let hintOpen=false;
 function setStatus(extra){
   const sess=sessionMode();
   const src=live?'文件行情':'缓存';
-  document.getElementById('status').textContent=`${src} · ${snap.asOf||sess.t.label} · ${sess.reason}${extra?(' · '+extra):''}`;
+  const el=document.getElementById('status');
+  const asOfTxt=String(snap.asOf||sess.t.label||'').replace(/\s*Asia\/Shanghai\s*$/,'')+' 北京时间';
+  const ex=(extra && !String(sess.reason||'').includes('非交易时段'))?(' · '+extra):'';
+  el.textContent=`${src} · ${asOfTxt} · ${sess.reason}${ex}`;
+  const qb=document.createElement('button'); qb.type='button'; qb.className='qbtn'; qb.id='hintBtn'; qb.textContent='?';
+  qb.setAttribute('aria-label','刷新与缓存说明'); qb.setAttribute('aria-expanded', hintOpen?'true':'false');
+  qb.onclick=()=>{ hintOpen=!hintOpen; const h=document.getElementById('sessHint'); if(h) h.hidden=!hintOpen; qb.setAttribute('aria-expanded',hintOpen?'true':'false'); };
+  el.appendChild(qb);
+}
+
+
+/* ===== 新开一组资金占用（与看板「策略盘口」同一算法、同一显示）===== 
+ * 占用资金 = 卖方保证金（中金所 12% 交易所标准，昨结算价 + 指数昨收，最低保障 0.5，卖腿逐腿相加）+ 买方腿卖一价×100×手数。买方腿不收保证金。 */
+const MARGIN_MULT=100, MARGIN_MIN=0.5, MARGIN_COEFS=[0.12];
+function markOf(opt){
+  if(!opt) return null;
+  if(opt.last) return opt.last;
+  if(opt.bid&&opt.ask) return (opt.bid+opt.ask)/2;
+  return opt.bid||opt.ask||null;
+}
+function marginIndexPx(){
+  const i=snap.idx; if(!i||!i.last) return null;
+  return {px:i.last-(i.chg||0), tag:'昨收'};
+}
+function marginPrem(opt){
+  if(!opt) return null;
+  if(opt.settle>0) return {v:opt.settle, tag:'昨结'};
+  const m=markOf(opt); return m==null?null:{v:m, tag:'最新(缺昨结)', fb:true};
+}
+function marginLeg(cp,K,prem,S,c){
+  const otm=cp==='C'?Math.max((K-S)*MARGIN_MULT,0):Math.max((S-K)*MARGIN_MULT,0);
+  const a=S*MARGIN_MULT*c-otm;
+  const b=MARGIN_MIN*(cp==='C'?S:K)*MARGIN_MULT*c;
+  return {otm:otm, a:a, b:b, floor:b>a, m:prem*MARGIN_MULT+Math.max(a,b)};
+}
+function marginCalc(legs,getQ){
+  const ix=marginIndexPx(); const S=ix&&ix.px; const rows=[]; const tot=MARGIN_COEFS.map(()=>0); let missing=[], fb=false;
+  for(const L of legs){
+    const q=L.qty||1;
+    if(L.side!=='short'){ rows.push({L:L,q:q,free:true}); continue; }
+    const pr=marginPrem(getQ(L.cp,L.strike));
+    if(!pr||!S){ missing.push(L.cp+L.strike); rows.push({L:L,q:q,miss:true}); continue; }
+    if(pr.fb) fb=true;
+    const per=MARGIN_COEFS.map(c=>marginLeg(L.cp,L.strike,pr.v,S,c));
+    per.forEach((x,i)=>{tot[i]+=x.m*q;});
+    rows.push({L:L,q:q,pr:pr,per:per});
+  }
+  return {rows:rows,tot:tot,S:S,ix:ix,missing:missing,fb:fb};
+}
+function stratBuyPx(o){ if(!o) return null; if(o.ask>0) return o.ask; const m=markOf(o); return m==null?null:m; }
+function marginFreshLegs(m){
+  const a=sigOf().atm;
+  const base=[{side:'short',cp:'P',strike:a-100,qty:1},{side:'long',cp:'P',strike:a-500,qty:1}];
+  return m==='3' ? base.concat([{side:'short',cp:'C',strike:a+300,qty:1}])
+                 : base.concat([{side:'short',cp:'C',strike:a+400,qty:1},{side:'long',cp:'C',strike:a+800,qty:1}]);
+}
+function stratCapital(m){
+  const legs=marginFreshLegs(m), getQ=function(cp,k){return sigOpt(cp,k);};
+  const R=marginCalc(legs,getQ);
+  let prem=0, miss=R.missing.slice(), detail=[];
+  for(const L of legs){
+    if(L.side==='short') continue;
+    const q=L.qty||1, px=stratBuyPx(getQ(L.cp,L.strike));
+    if(px==null){ miss.push('买'+L.cp+L.strike); continue; }
+    prem+=px*MARGIN_MULT*q; detail.push('买 '+L.cp+L.strike+' 卖一 '+px.toFixed(1));
+  }
+  return {legs:legs, R:R, margin:R.tot[0], prem:prem, total:R.tot[0]+prem, missing:[...new Set(miss)], detail:detail};
+}
+function stratCapitalHtml(){
+  const S0=sigOf();
+  const box=function(m){
+    const C=stratCapital(m);
+    return '<div class="sidebox" style="margin-top:6px"><div class="row"><span><strong>'+(m==='3'?'三腿':'四腿')+'</strong> <span class="tiny">'+C.legs.map(function(L){return (L.side==='short'?'卖':'买')+L.cp+L.strike;}).join(' / ')+'</span></span><strong>'+(C.missing.length?'—':yen(C.total))+'</strong></div>'+
+      '<div class="tiny">卖方保证金 '+yen(C.margin)+' + 买方腿按卖一价 '+yen(C.prem)+(C.detail.length?'（'+C.detail.join('，')+'）':'')+'</div>'+
+      (C.missing.length?'<div class="note warn">缺行情：'+C.missing.join(', ')+'</div>':'')+'</div>';
+  };
+  return '<div style="margin-top:8px;border-top:1px dashed var(--line);padding-top:6px"><div class="k">新开一组资金占用（MO'+S0.month+'，ATM '+S0.atm+'，各 1 手）</div>'+
+    box('3')+box('4')+
+    '<div class="tiny" style="margin-top:4px">= 卖方保证金（中金所 12%，按昨结算价与指数昨收）+ 买方腿卖一价×100；买方腿不收保证金。仅供参考是否追加一组，不是下单指令。</div></div>';
 }
 
 function switchNote(S){
@@ -403,7 +483,8 @@ function renderStrat(){
   document.getElementById('legs').innerHTML=`
     <div class="k">建议结构 · MO${S.month} · IM${S.month} ${fmt(im.last,1)} · ATM ${c.atm} <span class="tag">红字=建议开仓</span></div>
     ${legs.map(L=>`<div class="row suggest"><span>${L.label} ${L.k} <span class="tiny">(${L.side==='short'?'short':'long'} ${L.cp==='C'?'Call':'Put'})</span></span><span>${fmt(L.px,1)}</span></div>`).join('')}
-    <div class="row"><span>保守权利金</span><strong>${(mode==='3'?c.credit3:c.credit4).toFixed(1)} 点</strong></div>`;
+    <div class="row"><span>保守权利金</span><strong>${(mode==='3'?c.credit3:c.credit4).toFixed(1)} 点</strong></div>
+    ${stratCapitalHtml()}`;
 }
 
 
