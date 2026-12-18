@@ -94,6 +94,13 @@ table.cmp th,table.cmp td{padding:6px 4px;border-bottom:1px solid var(--line);te
 table.cmp th{color:var(--muted);font-weight:600}
 table.cmp td.same{color:var(--win)}table.cmp td.diff{color:var(--warn)}
 .holdnote{border-color:#3b6ea8}
+.sidehead{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:10px 0 8px;border-bottom:1px dashed var(--line)}
+.sidehead .sidebadge{flex:0 0 auto;white-space:nowrap}
+.sidetitle{font-size:15px;white-space:nowrap}
+.sideid{font-size:11px;color:var(--muted);white-space:nowrap;margin-top:2px}
+.rowlab{min-width:0}
+.rowsub{display:block;font-size:11px;color:var(--muted);margin-top:2px;line-height:1.4}
+.row strong.nowrap{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -163,6 +170,9 @@ table.cmp td.same{color:var(--win)}table.cmp td.diff{color:var(--warn)}
 <script>
 /* 单边止盈常量须在任何渲染调用前初始化 */
 const SIDE_TP = 0.80;
+const PUT_STOP=0.60, PUT_STOP_REARM=0.55, SIDE_TP_REARM=SIDE_TP-0.05; /* 须早于 initHash（#tp / #pos 直达时会立即渲染单边止盈） */
+let sideTpLogOpen=false; /* 单边止盈记录默认折叠；同样须早于 initHash */
+let closedListOpen=false; /* 已平仓记录默认折叠；#pos 直达时 renderPos 会读它，须早于 initHash */
 /* 中金所保证金常量（须早于任何渲染调用） */
 const MARGIN_MULT=100, MARGIN_MIN=0.5, MARGIN_COEFS=[0.12];
 let marginBasis='settle'; // 'settle'=昨结算价+昨收（交易所口径） | 'last'=最新价+最新指数（盘中估算）
@@ -839,7 +849,6 @@ function leftoverLabel(it){ return (it.leg.side==='short'?'卖':'买')+' '+it.le
  *  已兑现进度 = 浮动 / 该组开仓净收 =（开仓净收 − 当前组价值）/ 开仓净收；≥80% 提醒，回落到 75% 以下重新武装；
  *  Put 组另有止损进度 = max(0, −浮动) / 最大亏损，最大亏损 = 400×乘数×手数 − 开仓净收×乘数；≥60% 提醒，回落到 55% 以下重新武装；
  *  Call 组与未配对腿没有止损；未配对腿只列出，不提醒。配对只在同一月份内进行。 */
-const PUT_STOP=0.60, PUT_STOP_REARM=0.55, SIDE_TP_REARM=SIDE_TP-0.05;
 function tpOpenBooks(){
   const list=[];
   if(POSITION.legs.length) list.push({code:POSITION.code,month:posMonthCode(),mult:POSITION.mult,legs:POSITION.legs,getQ:(cp,k)=>getOpt(cp,k)});
@@ -858,10 +867,10 @@ function renderSideTp(){
   for(const B of books){
     const {pairs, leftover}=sideTpPairsOf(B.legs,B.getQ,B.mult);
     const boxes=pairs.map(P=>{
-      const head=`<span><strong>${B.code} · ${P.name}</strong><span class="tiny" style="white-space:nowrap"> · ${P.id}${P.qty>1?' ×'+P.qty:''}</span></span>`;
-      if(P.state==='na') return `<div class="sidebox"><div class="row">${head}<span class="sidebadge">无净收，不适用</span></div>
+      const head=`<span><strong class="sidetitle">${P.name}</strong><div class="sideid">${B.code} · ${P.id}${P.qty>1?' ×'+P.qty:''}</div></span>`;
+      if(P.state==='na') return `<div class="sidebox"><div class="sidehead">${head}<span class="sidebadge">无净收，不适用</span></div>
         <div class="tiny">开仓净收 ${P.creditPts.toFixed(1)} 点 ≈ ${yen(P.creditYen)}</div></div>`;
-      if(P.state==='missing') return `<div class="sidebox"><div class="row">${head}<span class="sidebadge">行情缺失，暂不判断</span></div>
+      if(P.state==='missing') return `<div class="sidebox"><div class="sidehead">${head}<span class="sidebadge">行情缺失，暂不判断</span></div>
         <div class="tiny">缺行情：${P.missing.join(', ')}</div></div>`;
       if(P.met) metN++;
       const pill=P.met?`<span class="sidebadge met">已达 ${thr}%，可考虑平掉这一组</span>`:`<span class="sidebadge">未达 ${thr}%</span>`;
@@ -875,13 +884,13 @@ function renderSideTp(){
           if(hit) stopN++;
           stopHtml=`<div class="row"><span>止损进度（浮亏 / 最大亏损 ${yen(maxLoss)}）</span><strong class="${hit?'loss':''}">${(lr*100).toFixed(1)}%</strong></div>
           ${progBar(lr,PUT_STOP,'stop',hit)}
-          <div class="row"><span>止损线（${stopThr}%，回落到 ${Math.round(PUT_STOP_REARM*100)}% 以下重新武装）</span><strong class="${hit?'loss':''}">浮亏 ${yen(PUT_STOP*maxLoss)} · ${hit?'已触发止损提醒':'未触发'}</strong></div>`;
+          <div class="row"><span class="rowlab">止损线 ${stopThr}%<span class="rowsub">回落到 ${Math.round(PUT_STOP_REARM*100)}% 以下重新武装</span></span><strong class="${hit?'loss':''} nowrap">浮亏 ${yen(PUT_STOP*maxLoss)} · ${hit?'已触发止损提醒':'未触发'}</strong></div>`;
         } else stopHtml=`<div class="row"><span>止损进度</span><span>不适用</span></div>`;
       } else stopHtml=`<div class="row"><span>止损</span><span class="tiny">Call 组不设止损</span></div>`;
-      return `<div class="sidebox"><div class="row">${head}${pill}</div>
+      return `<div class="sidebox"><div class="sidehead">${head}${pill}</div>
       <div class="row"><span>开仓净收（预计盈利）</span><strong>${P.creditPts.toFixed(1)} 点 ≈ ${yen(P.creditYen)}</strong></div>
       <div class="row"><span>当前浮动</span><strong class="${cls}">${yen(P.floatingYen)}</strong></div>
-      <div class="row"><span>已兑现进度（止盈 ${thr}%，回落到 ${Math.round(SIDE_TP_REARM*100)}% 以下重新武装）</span><strong class="${cls}">${(P.pct*100).toFixed(1)}%</strong></div>
+      <div class="row"><span class="rowlab">已兑现进度<span class="rowsub">止盈 ${thr}%，回落到 ${Math.round(SIDE_TP_REARM*100)}% 以下重新武装</span></span><strong class="${cls} nowrap">${(P.pct*100).toFixed(1)}%</strong></div>
       ${progBar(P.pct,SIDE_TP,'',P.met)}
       <div class="row"><span>目标（${thr}%）</span><strong>${yen(P.targetYen)}</strong></div>
       <div class="row"><span>距离目标</span><strong class="${P.met?'win':''}">${gap}</strong></div>
@@ -921,8 +930,17 @@ function renderSideTpLog(){
       (R.note?'<div class="tiny">'+R.note+'</div>':'')+'</div>';
   }).join('');
   const tpSum=log.filter(R=>R.kind==='tp').reduce((a,R)=>a+R.realized,0);
-  el.innerHTML='<h2>单边止盈记录</h2>'+rows+'<div class="row"><span>单边止盈平仓合计</span><strong class="'+(tpSum>=0?'win':'loss')+'">'+yenSigned(tpSum)+'</strong></div>';
+  el.innerHTML='<button type="button" class="foldbtn'+(sideTpLogOpen?' open':'')+'" id="sideTpLogToggle" aria-expanded="'+(sideTpLogOpen?'true':'false')+'"><span>单边止盈记录（'+log.length+' 条）</span><span class="arrow">▼</span></button>'+
+    '<div class="foldbody" id="sideTpLogList"'+(sideTpLogOpen?'':' hidden')+'>'+rows+'</div>'+
+    '<div class="row"><span>单边止盈平仓合计</span><strong class="'+(tpSum>=0?'win':'loss')+'">'+yenSigned(tpSum)+'</strong></div>';
 }
+function toggleSideTpLog(){
+  sideTpLogOpen=!sideTpLogOpen;
+  const b=document.getElementById('sideTpLogList'), t=document.getElementById('sideTpLogToggle');
+  if(b) b.hidden=!sideTpLogOpen;
+  if(t){ t.classList.toggle('open',sideTpLogOpen); t.setAttribute('aria-expanded',sideTpLogOpen?'true':'false'); }
+}
+document.addEventListener('click',e=>{ if(e.target&&e.target.closest&&e.target.closest('#sideTpLogToggle')) toggleSideTpLog(); });
 function codeMonth(code){
   const m=String(code||'').match(/^(?:MO|IM)(\d{4})/);
   return m?m[1]:'';
@@ -1047,7 +1065,6 @@ function renderPos(){
     ? `画的是当前未平仓的 ${CB.code}（到期 ${CB.exp}）剩余腿的到期盈亏${CB.others.length?'；另有未平仓月份 '+CB.others.join('、')+'，到期日不同，未画入':''}。横轴标的（IM${CB.month} 口径）${CB._x0}–${CB._x1}，以当前 IM${CB.month} 为中心；纵轴到期盈亏（¥）= ${CB.code} 剩余腿开仓权利金 + 到期内在价值，×${CB.mult}，再加开仓以来累计已实现 ${yen(realizedTotal())}（含本期 ${CB.code} 已实现 ${yen(realizedForMonth(CB.month))}），未扣手续费。橙色竖线=参考 IM${CB.month} 最新。灰色虚线=合计盈亏平衡（含往期已实现）；绿色虚线=本期盈亏平衡（本期 ${CB.code} 已实现+剩余腿到期盈亏，不含往期）。最高 ${yen(CS.max)}；最低 ${yen(CS.min)}（左端 ${yen(CS.left)}，右端 ${yen(CS.right)}）；本期盈亏平衡 ${beTxt(CS.periodBE)}；合计盈亏平衡 ${beTxt(CS.totalBE)}。`
     : `当前没有未平仓腿，到期盈亏为水平线，等于累计已实现平仓盈亏 ${yen(realizedTotal())}。`;
 }
-let closedListOpen=false;
 function toggleClosedList(){
   closedListOpen=!closedListOpen;
   const b=document.getElementById('closedList'), t=document.getElementById('closedToggle');
@@ -1458,10 +1475,12 @@ function renderMargin(){
     '<div class="row"><span>标的指数 000852 '+(ix?ix.tag:'')+'</span><strong>'+(ix?ix.px.toFixed(2):'—')+'</strong></div>'+
     '<div class="row"><span>行情时间</span><span>'+(snap.asOf||'—')+'</span></div>'+
     '<div class="note">每手卖出期权保证金 = 合约结算价×100 + max(指数价×100×系数 − 虚值额, 0.5×（看涨用指数价，看跌用行权价）×100×系数)；买入腿不收。表中「ᶠ」表示取了最低保障值。</div>';
-  const books=[{title:POSITION.code,exp:POSITION.exp||expOf(posMonthCode()),legs:POSITION.legs,month:posMonthCode()}];
+  // 通用规则：没有未平仓腿的月份不在「① 当前持仓」里显示（如已全部平仓的 MO2612），只显示仍有持仓的月份
+  const books=[];
+  if(POSITION.legs.length) books.push({title:POSITION.code,exp:POSITION.exp||expOf(posMonthCode()),legs:POSITION.legs,month:posMonthCode()});
   for(const B of extraBooks()) books.push({title:B.code,exp:B.exp||expOf(codeMonth(B.code)),legs:B.legs,month:codeMonth(B.code)});
   h+='<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px"><div class="k" style="margin-bottom:6px">① 当前持仓（按月份分开，只逐腿相加）</div>'+
-    books.map(function(b){return '<div class="sidebox">'+marginBookHtml(b.title,b.exp,b.legs,b.month)+'</div>';}).join('')+'</div>';
+    (books.length?books.map(function(b){return '<div class="sidebox">'+marginBookHtml(b.title,b.exp,b.legs,b.month)+'</div>';}).join(''):'<div class="note">当前无未平仓持仓</div>')+'</div>';
   const S0=sigOf();
   h+='<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px"><div class="k" style="margin-bottom:6px">② 新开一组（信号月 MO'+S0.month+'，ATM '+S0.atm+'，各 1 手）</div>'+
     marginFreshHtml('3')+marginFreshHtml('4')+'</div>';
@@ -1469,7 +1488,7 @@ function renderMargin(){
   el.innerHTML=h;
 }
 
-const APP_VER='202612180005';
+const APP_VER='202612180811';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
