@@ -757,7 +757,8 @@ function renderStrat(){
   document.getElementById('legs').innerHTML=`
     <div class="k">建议结构 · MO${S.month} · IM${S.month} ${fmt(im.last,1)} · ATM ${c.atm} <span class="tag">红字=建议开仓</span></div>
     ${legs.map(L=>`<div class="row suggest"><span>${L.label} ${L.k} <span class="tiny">(${L.side==='short'?'short':'long'} ${L.cp==='C'?'Call':'Put'})</span></span><span>${fmt(L.px,1)}</span></div>`).join('')}
-    <div class="row"><span>保守权利金</span><strong>${(mode==='3'?c.credit3:c.credit4).toFixed(1)} 点</strong></div>`;
+    <div class="row"><span>保守权利金</span><strong>${(mode==='3'?c.credit3:c.credit4).toFixed(1)} 点</strong></div>
+    ${stratCapitalHtml()}`;
 }
 
 function renderBasis(){
@@ -1438,84 +1439,72 @@ function marginTable(R){
   const foot='<tr><td><strong>合计（逐腿相加）</strong></td><td></td><td></td>'+R.tot.map(function(t){return '<td><strong>'+yen(t)+'</strong></td>';}).join('')+'</tr>';
   return '<div class="scrollx"><table class="chain"><thead>'+hd+'</thead><tbody>'+body+foot+'</tbody></table></div>';
 }
-function marginBookHtml(title,exp,legs,month,note){
-  const R=marginCalc(legs,function(cp,k){return extraOpt(month,cp,k);});
-  const warn=(R.missing.length?'<div class="note warn">缺行情行权价：'+R.missing.join(', ')+'，该腿保证金暂缺，合计偏低。</div>':'')+
-    (R.fb?'<div class="note warn">带 * 的腿缺昨结算价，已退回用最新价，不是交易所口径（等下一次行情更新）。</div>':'');
-  const sells=legs.filter(L=>L.side==='short').reduce((a,L)=>a+(L.qty||1),0);
-  return '<h2>'+title+'<span class="tiny"> · 到期 '+exp+' · 空腿 '+sells+' 张</span></h2>'+marginTable(R)+warn+
-    '<div class="row"><span>中金所最低保证金（12%）</span><strong>'+yen(R.tot[0])+'</strong></div>'+
-    '<div class="row"><span>组合保证金后</span><span class="tiny">中金所暂无组合保证金，与上相同</span></div>'+
-    capitalUseHtml(legs,function(cp,k){return extraOpt(month,cp,k);})+(note||'');
-}
-/** 占用资金：卖方保证金（12% 交易所标准，逐腿相加）+ 买方腿付出的权利金（同一价格口径 ×100×手数） */
-function capitalUse(legs,getQ){
+/** 占用资金 = 卖方保证金（中金所 12% 交易所标准，卖腿逐腿相加）+ 买方腿期权价格×100×手数。买方腿不进保证金公式。 */
+/** ① 当前持仓：买方腿按各自开仓成交价 entry */
+function heldCapitalUse(legs,getQ){
   const R=marginCalc(legs,getQ);
-  let prem=0, miss=R.missing.slice(), detail=[];
+  let prem=0, miss=R.missing.slice(), detail=[], missEntry=false;
   for(const L of legs){
     if(L.side==='short') continue;
-    const q=L.qty||1, pr=marginPrem(getQ(L.cp,L.strike));
-    if(!pr){ miss.push(L.cp+L.strike); continue; }
-    prem+=pr.v*MARGIN_MULT*q; detail.push('买 '+L.cp+L.strike+' '+pr.v.toFixed(1)+(q>1?' ×'+q:''));
+    const q=L.qty||1;
+    if(!(L.entry>0)){ miss.push('买'+L.cp+L.strike); missEntry=true; continue; }
+    prem+=L.entry*MARGIN_MULT*q; detail.push('买 '+L.cp+L.strike+' '+L.entry.toFixed(1)+(q>1?' ×'+q:''));
   }
-  return {R:R, margin:R.tot[0], prem:prem, total:R.tot[0]+prem, missing:[...new Set(miss)], detail:detail};
+  return {R:R, margin:R.tot[0], prem:prem, total:R.tot[0]+prem, missing:[...new Set(miss)], missEntry:missEntry, detail:detail};
 }
-function capitalUseHtml(legs,getQ){
-  const C=capitalUse(legs,getQ);
-  const basis=marginBasis==='settle'?'昨结算价':'最新价';
-  return '<div style="margin-top:6px;border-top:1px dashed var(--line)"><div class="k" style="margin-top:6px">占用资金（卖方保证金 + 买方权利金，买方权利金按'+basis+'）</div>'+
-    '<div class="row"><span>卖方保证金（12%）</span><span>'+yen(C.margin)+'</span></div>'+
-    '<div class="row"><span>买方权利金'+(C.detail.length?'<span class="tiny"> · '+C.detail.join('，')+'</span>':'')+'</span><span>'+yen(C.prem)+'</span></div>'+
+function heldCapitalHtml(title,legs,getQ){
+  const C=heldCapitalUse(legs,getQ);
+  return '<h2>'+title+'</h2>'+
+    '<div class="row"><span>卖方保证金（中金所 12%）</span><span>'+(C.R.missing.length?'—':yen(C.margin))+'</span></div>'+
+    '<div class="row"><span>买方腿按开仓成交价'+(C.detail.length?'<span class="tiny"> · '+C.detail.join('，')+'</span>':'')+'</span><span>'+(C.missEntry?'—':yen(C.prem))+'</span></div>'+
     '<div class="row"><span><strong>合计占用资金</strong></span><strong>'+(C.missing.length?'—':yen(C.total))+'</strong></div>'+
-    (C.missing.length?'<div class="note warn">缺行情：'+C.missing.join(', ')+'</div>':'')+'</div>';
+    (C.missing.length?'<div class="note warn">缺数据：'+C.missing.join(', ')+'</div>':'');
 }
+function renderMargin(){
+  const el=document.getElementById('marginCard'); if(!el) return;
+  const books=[];
+  if(POSITION.legs.length) books.push({title:POSITION.code,legs:POSITION.legs,getQ:function(cp,k){return getOpt(cp,k);}});
+  for(const B of extraBooks()){ const m=codeMonth(B.code); books.push({title:B.code,legs:B.legs,getQ:function(cp,k){return extraOpt(m,cp,k);}}); }
+  let h='<h2>现有持仓资金占用</h2>'+
+    '<div class="tiny">占用资金 = 卖方保证金（中金所 12%，按昨结算价与指数昨收）+ 买方腿开仓成交价×100×手数；买方腿不收保证金。</div>'+
+    (books.length?books.map(function(b){return '<div class="sidebox" style="margin-top:8px">'+heldCapitalHtml(b.title,b.legs,b.getQ)+'</div>';}).join(''):'<div class="note">当前无未平仓持仓</div>')+
+    '<div class="tiny" style="margin-top:6px">行情时间 '+String(snap.asOf||'—').replace(/\s*Asia\/Shanghai\s*$/,'')+' 北京时间</div>';
+  el.innerHTML=h;
+}
+/** 策略盘口：按策略开仓价新开一组的资金占用。买方腿按卖一价（缺卖一用最新价），与保守权利金同一口径。 */
+function stratBuyPx(o){ if(!o) return null; if(o.ask>0) return o.ask; const m=markOf(o); return m==null?null:m; }
 function marginFreshLegs(m){
   const a=sigOf().atm;
   const base=[{side:'short',cp:'P',strike:a-100,qty:1},{side:'long',cp:'P',strike:a-500,qty:1}];
   return m==='3' ? base.concat([{side:'short',cp:'C',strike:a+300,qty:1}])
                  : base.concat([{side:'short',cp:'C',strike:a+400,qty:1},{side:'long',cp:'C',strike:a+800,qty:1}]);
 }
-function marginFreshHtml(m){
-  const S0=sigOf(), month=S0.month, legs=marginFreshLegs(m);
-  const getQ=function(cp,k){return sigOpt(cp,k);};
+function stratCapital(m){
+  const legs=marginFreshLegs(m), getQ=function(cp,k){return sigOpt(cp,k);};
   const R=marginCalc(legs,getQ);
-  let credit=0, miss=false;
+  let prem=0, miss=R.missing.slice(), detail=[];
   for(const L of legs){
-    const o=getQ(L.cp,L.strike); const px=o?(L.side==='short'?(o.bid||o.last):(o.ask||o.last)):0;
-    if(!px){miss=true;continue;}
-    credit+=(L.side==='short'?1:-1)*px;
+    if(L.side==='short') continue;
+    const q=L.qty||1, px=stratBuyPx(getQ(L.cp,L.strike));
+    if(px==null){ miss.push('买'+L.cp+L.strike); continue; }
+    prem+=px*MARGIN_MULT*q; detail.push('买 '+L.cp+L.strike+' 卖一 '+px.toFixed(1));
   }
-  const longCall=legs.some(L=>L.side==='long'&&L.cp==='C');
-  return '<div class="sidebox"><h2>'+(m==='3'?'三腿':'四腿')+'：'+legs.map(function(L){return (L.side==='short'?'卖':'买')+L.cp+L.strike;}).join(' / ')+'</h2>'+marginTable(R)+
-    (R.missing.length?'<div class="note warn">缺行情：'+R.missing.join(', ')+'</div>':'')+
-    '<div class="row"><span>最低保证金（12%）</span><strong>'+yen(R.tot[0])+'</strong></div>'+
-    '<div class="row"><span>参考净收权利金（卖按买价、买按卖价）</span><span>'+(miss?'—':credit.toFixed(1)+' 点 ≈ '+yen(credit*MARGIN_MULT))+'</span></div>'+
-    capitalUseHtml(legs,getQ)+
-    (longCall?'<div class="note">买 C'+legs[legs.length-1].strike+' 是买方腿，不收保证金，只多付权利金；保证金全部来自两条卖腿。</div>':'')+'</div>';
+  return {legs:legs, R:R, margin:R.tot[0], prem:prem, total:R.tot[0]+prem, missing:[...new Set(miss)], detail:detail};
 }
-function renderMargin(){
-  const el=document.getElementById('marginCard'); if(!el) return;
-  const ix=marginIndexPx();
-  const isS=marginBasis==='settle';
-  let h='<h2>中金所最低保证金（卖方，每手乘数 '+MARGIN_MULT+'）</h2>'+
-    '<div class="row"><span>保证金调整系数 / 最低保障系数</span><strong>12% / 0.5</strong></div>'+
-    '<div class="row"><span>标的指数 000852 '+(ix?ix.tag:'')+'</span><strong>'+(ix?ix.px.toFixed(2):'—')+'</strong></div>'+
-    '<div class="row"><span>行情时间</span><span>'+(snap.asOf||'—')+'</span></div>'+
-    '<div class="note">每手卖出期权保证金 = 合约结算价×100 + max(指数价×100×系数 − 虚值额, 0.5×（看涨用指数价，看跌用行权价）×100×系数)；买入腿不收。表中「ᶠ」表示取了最低保障值。</div>';
-  // 通用规则：没有未平仓腿的月份不在「① 当前持仓」里显示（如已全部平仓的 MO2612），只显示仍有持仓的月份
-  const books=[];
-  if(POSITION.legs.length) books.push({title:POSITION.code,exp:POSITION.exp||expOf(posMonthCode()),legs:POSITION.legs,month:posMonthCode()});
-  for(const B of extraBooks()) books.push({title:B.code,exp:B.exp||expOf(codeMonth(B.code)),legs:B.legs,month:codeMonth(B.code)});
-  h+='<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px"><div class="k" style="margin-bottom:6px">① 当前持仓（按月份分开，只逐腿相加）</div>'+
-    (books.length?books.map(function(b){return '<div class="sidebox">'+marginBookHtml(b.title,b.exp,b.legs,b.month)+'</div>';}).join(''):'<div class="note">当前无未平仓持仓</div>')+'</div>';
+function stratCapitalHtml(){
   const S0=sigOf();
-  h+='<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px"><div class="k" style="margin-bottom:6px">② 新开一组（信号月 MO'+S0.month+'，ATM '+S0.atm+'，各 1 手）</div>'+
-    marginFreshHtml('3')+marginFreshHtml('4')+'</div>';
-  h+='<div class="note" style="margin-top:10px">说明：①中金所股指期权目前没有组合保证金（垂直价差、跨式等都没有优惠），卖腿逐腿计算，所以上面的合计就是交易所最低；买腿免收。②交易所的保证金按结算后的合约结算价和指数收盘价计算，开仓时按上一交易日的标准收取。③期货公司通常在交易所标准上再加收若干个百分点，实际占用以券商为准。④12% 是中金所结算参数表（2026-04-20）里的现行系数；若中金所调整系数，以公告为准。</div>';
-  el.innerHTML=h;
+  const box=function(m){
+    const C=stratCapital(m);
+    return '<div class="sidebox" style="margin-top:6px"><div class="row"><span><strong>'+(m==='3'?'三腿':'四腿')+'</strong> <span class="tiny">'+C.legs.map(function(L){return (L.side==='short'?'卖':'买')+L.cp+L.strike;}).join(' / ')+'</span></span><strong>'+(C.missing.length?'—':yen(C.total))+'</strong></div>'+
+      '<div class="tiny">卖方保证金 '+yen(C.margin)+' + 买方腿按卖一价 '+yen(C.prem)+(C.detail.length?'（'+C.detail.join('，')+'）':'')+'</div>'+
+      (C.missing.length?'<div class="note warn">缺行情：'+C.missing.join(', ')+'</div>':'')+'</div>';
+  };
+  return '<div style="margin-top:8px;border-top:1px dashed var(--line);padding-top:6px"><div class="k">新开一组资金占用（MO'+S0.month+'，ATM '+S0.atm+'，各 1 手）</div>'+
+    box('3')+box('4')+
+    '<div class="tiny" style="margin-top:4px">= 卖方保证金（中金所 12%，按昨结算价与指数昨收）+ 买方腿卖一价×100；买方腿不收保证金。仅供参考是否追加一组，不是下单指令。</div></div>';
 }
 
-const APP_VER='202612181338';
+const APP_VER='202612181454';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
