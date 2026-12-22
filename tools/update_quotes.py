@@ -28,7 +28,7 @@ SWITCH_DAYS = 5           # near month with <= this many trading days left -> us
 
 def fetch(lst: str) -> str:
     req = urllib.request.Request(
-        "https://hq.sinajs.cn/list=" + lst,
+        "http://hq.sinajs.cn/list=" + lst,
         headers={"User-Agent": "Mozilla/5.0", "Referer": "https://finance.sina.com.cn"},
     )
     with urllib.request.urlopen(req, timeout=12) as r:
