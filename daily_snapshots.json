@@ -1866,7 +1866,7 @@
     "source": "新浪盘末最新价（持仓月 MO2612，quotes.json asOf 2026-12-23 15:01:46 Asia/Shanghai）；含其他持仓月 EXTRA_POSITIONS 盯市",
     "asOf": "2026-12-23 15:01:46 Asia/Shanghai",
     "im": null,
-    "cumPnL": -23380,
+    "cumPnL": -24840,
     "realized": -19840,
     "legs": [
       {
@@ -1940,6 +1940,33 @@
         "qty": 1,
         "entry": 64,
         "mark": 31.2
+      },
+      {
+        "month": "2701",
+        "side": "short",
+        "cp": "P",
+        "strike": 5900,
+        "qty": 1,
+        "entry": 148,
+        "mark": 162.0
+      },
+      {
+        "month": "2701",
+        "side": "long",
+        "cp": "P",
+        "strike": 5500,
+        "qty": 1,
+        "entry": 54.6,
+        "mark": 54.0
+      },
+      {
+        "month": "2701",
+        "side": "short",
+        "cp": "C",
+        "strike": 6300,
+        "qty": 1,
+        "entry": 63.2,
+        "mark": 63.2
       }
     ]
   }
