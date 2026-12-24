@@ -295,11 +295,12 @@ const EXTRA_POSITIONS=[
     {side:'long',  cp:'P', strike:5600, qty:1, entry:53.2,  date:'2026-12-18', time:'13:26:16', group:'12-18'},
     {side:'long',  cp:'C', strike:6900, qty:1, entry:17.8,  date:'2026-12-18', time:'13:28:55', group:'12-18'},
     {side:'short', cp:'C', strike:6500, qty:1, entry:64.0,  date:'2026-12-18', time:'13:34:25', group:'12-18'},
-    // 2026-12-23 新开第三组，三腿组（北京时间，券商账户 68****02 截图原样记录；三腿模板，ATM 6000）：卖开 P5900 @148、买开 P5500 @54.6、卖开 C6300 @63.2，各 1 手；开仓净收 156.6 点。
-    // 后续可能补上第四腿，届时并入本 12-23 组同一 group。
+    // 2026-12-23 新开第三组，先开三腿（北京时间，券商账户 68****02 截图原样记录；三腿模板，ATM 6000）：卖开 P5900 @148、买开 P5500 @54.6、卖开 C6300 @63.2，各 1 手；三腿开仓净收 156.6 点。
+    // 2026-12-24 10:04:17 补上第四腿：买开 C6700 @15（券商账户 68****02），并入本 12-23 组；现为完整四腿铁鹰，开仓净收 141.6 点（¥14,160，未扣费）；Call 侧 C6300-C6700 价差净收 48.2 点（¥4,820）。
     {side:'short', cp:'P', strike:5900, qty:1, entry:148.0, date:'2026-12-23', time:'14:01:37', group:'12-23'},
     {side:'long',  cp:'P', strike:5500, qty:1, entry:54.6,  date:'2026-12-23', time:'14:56:18', group:'12-23'},
     {side:'short', cp:'C', strike:6300, qty:1, entry:63.2,  date:'2026-12-23', time:'15:00:00', group:'12-23'},
+    {side:'long',  cp:'C', strike:6700, qty:1, entry:15.0,  date:'2026-12-24', time:'10:04:17', group:'12-23'},
   ]},
 ];
 /** 单边止盈记录（按组；后续平仓只追加） 时间=北京时间 */
@@ -1509,7 +1510,7 @@ function stratCapitalHtml(){
     '<div class="tiny" style="margin-top:4px">= 卖方保证金（中金所 12%，按昨结算价与指数昨收）+ 买方腿卖一价×100；买方腿不收保证金。仅供参考是否追加一组，不是下单指令。</div></div>';
 }
 
-const APP_VER='202612231509';
+const APP_VER='202612241052';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
