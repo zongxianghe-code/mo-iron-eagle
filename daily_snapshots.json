@@ -2092,8 +2092,8 @@
   {
     "date": "2026-12-25",
     "basis": "收盘价",
-    "source": "新浪盘末最新价（持仓月 MO2612，quotes.json asOf 2026-12-25 15:00:34 Asia/Shanghai）；含其他持仓月 EXTRA_POSITIONS 盯市",
-    "asOf": "2026-12-25 15:00:34 Asia/Shanghai",
+    "source": "新浪盘末最新价（持仓月 MO2612，quotes.json asOf 2026-12-25 15:33:11 Asia/Shanghai）；含其他持仓月 EXTRA_POSITIONS 盯市",
+    "asOf": "2026-12-25 15:33:11 Asia/Shanghai",
     "im": null,
     "cumPnL": -24060,
     "realized": -14740,
