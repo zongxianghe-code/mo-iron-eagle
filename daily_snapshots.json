@@ -2088,5 +2088,106 @@
         "mark": 13.6
       }
     ]
+  },
+  {
+    "date": "2026-12-25",
+    "basis": "收盘价",
+    "source": "新浪盘末最新价（持仓月 MO2612，quotes.json asOf 2026-12-25 15:00:34 Asia/Shanghai）；含其他持仓月 EXTRA_POSITIONS 盯市",
+    "asOf": "2026-12-25 15:00:34 Asia/Shanghai",
+    "im": null,
+    "cumPnL": -24060,
+    "realized": -14740,
+    "legs": [
+      {
+        "month": "2701",
+        "side": "short",
+        "cp": "P",
+        "strike": 6100,
+        "qty": 1,
+        "entry": 166.8,
+        "mark": 276.0
+      },
+      {
+        "month": "2701",
+        "side": "long",
+        "cp": "P",
+        "strike": 5700,
+        "qty": 1,
+        "entry": 59.4,
+        "mark": 94.2
+      },
+      {
+        "month": "2701",
+        "side": "short",
+        "cp": "P",
+        "strike": 6000,
+        "qty": 1,
+        "entry": 151.2,
+        "mark": 215.0
+      },
+      {
+        "month": "2701",
+        "side": "long",
+        "cp": "P",
+        "strike": 5600,
+        "qty": 1,
+        "entry": 53.2,
+        "mark": 70.2
+      },
+      {
+        "month": "2701",
+        "side": "long",
+        "cp": "C",
+        "strike": 6900,
+        "qty": 1,
+        "entry": 17.8,
+        "mark": 5.0
+      },
+      {
+        "month": "2701",
+        "side": "short",
+        "cp": "C",
+        "strike": 6500,
+        "qty": 1,
+        "entry": 64,
+        "mark": 19.2
+      },
+      {
+        "month": "2701",
+        "side": "short",
+        "cp": "P",
+        "strike": 5900,
+        "qty": 1,
+        "entry": 148,
+        "mark": 165.4
+      },
+      {
+        "month": "2701",
+        "side": "long",
+        "cp": "P",
+        "strike": 5500,
+        "qty": 1,
+        "entry": 54.6,
+        "mark": 52.2
+      },
+      {
+        "month": "2701",
+        "side": "short",
+        "cp": "C",
+        "strike": 6300,
+        "qty": 1,
+        "entry": 63.2,
+        "mark": 40.6
+      },
+      {
+        "month": "2701",
+        "side": "long",
+        "cp": "C",
+        "strike": 6700,
+        "qty": 1,
+        "entry": 15,
+        "mark": 8.2
+      }
+    ]
   }
 ]
