@@ -284,11 +284,10 @@ const EXTRA_POSITIONS=[
   // MO2701 上一组（12-14 卖开 C6100 @238、买开 P5600 @71.8、卖开 C6500 @87.8）已于 12-15 全部平仓，见 CLOSED。
   {code:'MO2701', exp:'2027-01-15', mult:100, feePerLeg:16.5,
    // 2026-12-17 新开（北京时间，券商截图原样记录）：卖开 P6100 @166.8、买开 P5700 @59.4、卖开 C6500 @89.6、买开 C6900 @23.6。
+   // 2026-12-25 14:18 平仓（券商账户 68****02 截图）：买平 C6500 @20.2（14:18:10）、卖平 C6900 @5.2（14:18:17），各 1 手；按先开先平对应本 12-17 组（见 CLOSED）。本组现仅剩 P6100 空、P5700 多两条 Put 腿。
    legs:[
     {side:'short', cp:'P', strike:6100, qty:1, entry:166.8, date:'2026-12-17', time:'14:13:27', group:'12-17'},
     {side:'long',  cp:'P', strike:5700, qty:1, entry:59.4,  date:'2026-12-17', time:'14:13:45', group:'12-17'},
-    {side:'short', cp:'C', strike:6500, qty:1, entry:89.6,  date:'2026-12-17', time:'14:14:00', group:'12-17'},
-    {side:'long',  cp:'C', strike:6900, qty:1, entry:23.6,  date:'2026-12-17', time:'14:16:01', group:'12-17'},
     // 2026-12-18 新开第二组四腿（北京时间，券商截图原样记录；四腿模板，ATM 6100）：卖开 P6000 @151.2、买开 P5600 @53.2、买开 C6900 @17.8、卖开 C6500 @64，各 1 手。
     // 与 12-17 一组同在 MO2701：C6500 卖 ×2、C6900 买 ×2 各记一行，保留各自开仓价与时间。
     {side:'short', cp:'P', strike:6000, qty:1, entry:151.2, date:'2026-12-18', time:'13:25:09', group:'12-18'},
@@ -353,6 +352,8 @@ const CLOSED=[
   {date:'2026-12-16', time:'09:31:40', code:'MO2612-C-6600', side:'long',  cp:'C', strike:6600, qty:1, entry:79.8, exit:1.8, note:'11-27 14:05:52 买开，卖平'},
   {date:'2026-12-16', time:'09:34:52', code:'MO2612-C-6200', side:'short', cp:'C', strike:6200, qty:1, entry:161.0, exit:60.0, note:'11-27 14:03:33 卖开，买平'},
   {date:'2026-12-16', time:'09:36:10', code:'MO2612-C-6000', side:'short', cp:'C', strike:6000, qty:1, entry:139.6, exit:175.2, note:'11-23 13:21:15 卖开，买平'},
+  {date:'2026-12-25', time:'14:18:10', code:'MO2701-C-6500', side:'short', cp:'C', strike:6500, qty:1, entry:89.6, exit:20.2, note:'12-17 14:14:00 卖开，买平（券商账户 68****02 截图）'},
+  {date:'2026-12-25', time:'14:18:17', code:'MO2701-C-6900', side:'long',  cp:'C', strike:6900, qty:1, entry:23.6, exit:5.2, note:'12-17 14:16:01 买开，卖平（券商账户 68****02 截图）'},
 ];
 /** 每个交易日收盘追加一条。cumPnL=当日已实现 + 当时持仓按 basis 盯市。页面取「今天之前最近一条」作为昨日收盘。 */
 const DAILY_SNAPSHOTS=[
@@ -1510,7 +1511,7 @@ function stratCapitalHtml(){
     '<div class="tiny" style="margin-top:4px">= 卖方保证金（中金所 12%，按昨结算价与指数昨收）+ 买方腿卖一价×100；买方腿不收保证金。仅供参考是否追加一组，不是下单指令。</div></div>';
 }
 
-const APP_VER='202612241052';
+const APP_VER='202612251420';
 
 async function smartRefresh(forceFull){
   const sess=sessionMode();
